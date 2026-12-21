@@ -90,6 +90,9 @@ async function resolveMedia(url: string, kind?: Kind): Promise<{ url: string; ki
   if (klipy) return { url: await klipyFile(klipy[1], klipy[2]), kind: 'image' };
   const tweet = /^https:\/\/(?:www\.|mobile\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx)\.com\/\w+\/status\/(\d+)/.exec(url);
   if (tweet) return tweetMedia(tweet[1]);
+  const insta = /^https:\/\/(?:www\.)?instagram\.com\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\/([\w-]+)/.exec(url);
+  const photo = insta && (await instaPhoto(insta[1]));
+  if (photo) return { url: photo, kind: 'image' };
   if (!VIDEO_SITES.test(new URL(url).hostname)) {
     const head = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5000) }).catch(() => null);
     const type = head?.ok ? (head.headers.get('content-type') ?? '') : '';
@@ -141,6 +144,28 @@ async function tweetMedia(id: string): Promise<{ url: string; kind: Kind }> {
   if (media.type === 'photo') return { url: media.url, kind: 'image' };
   if ((media.duration ?? 0) > 300) throw new Error('vidéo trop longue (5 min max)');
   return { url: media.url, kind: 'video' };
+}
+
+// Instagram: yt-dlp handles reels and videos, but not photo posts. The public embed page
+// carries the post's JSON; for a photo (or a carousel, first item) return its image.
+async function instaPhoto(code: string): Promise<string | undefined> {
+  const res = await fetch(`https://www.instagram.com/p/${code}/embed/captioned/`, {
+    headers: { 'user-agent': 'Mozilla/5.0' },
+    signal: AbortSignal.timeout(5000),
+  }).catch(() => null);
+  const html = (await res?.text()) ?? '';
+  const ctx = /"contextJSON":("(?:[^"\\]|\\.)*")/.exec(html)?.[1];
+  // ponytail: some posts ship no JSON, only the rendered image; a video without JSON would show its poster.
+  if (!ctx) return /class="EmbeddedMediaImage"[^>]*?src="([^"]+)"/.exec(html)?.[1].replaceAll('&amp;', '&');
+  try {
+    type Node = { is_video?: boolean; display_url?: string };
+    const media: (Node & { edge_sidecar_to_children?: { edges: { node: Node }[] } }) | undefined = JSON.parse(JSON.parse(ctx!))
+      .gql_data?.shortcode_media;
+    const first = media?.edge_sidecar_to_children?.edges[0]?.node ?? media;
+    return first && !first.is_video ? first.display_url : undefined; // videos go to yt-dlp
+  } catch {
+    return undefined;
+  }
 }
 
 // One long-lived Python process with yt-dlp already imported (ytdl.py), restarted if it dies.
