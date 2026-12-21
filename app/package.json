@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --mac --win",
-    "release": "electron-builder --mac --win --publish always"
+    "release": "electron-builder --mac --win --publish never && gh release create v$npm_package_version -R nbardavid/livememe --title v$npm_package_version --generate-notes dist/*.dmg dist/*.exe dist/*.blockmap dist/latest*.yml"
   },
   "devDependencies": {
     "electron": "^45.8.2",
