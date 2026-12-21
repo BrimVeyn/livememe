@@ -24,7 +24,7 @@ L'app vit dans la barre des menus (Mac) ou près de l'horloge (Windows). Au prem
 | `/meme` | Affiche un fichier ou un lien (TikTok, YouTube, image, vidéo) chez tous ceux qui sont en vocal |
 | `/stop` | Coupe le mème en cours chez tout le monde |
 | `/clearqueue` | Coupe le mème en cours et vide la file |
-| `/nuisible` | Lâche un pigeon sur l’écran de quelqu’un en vocal : il doit cliquer dessus 3 fois, tu es seul à voir son chrono dans Discord |
+| `/nuisible` | Lâche un pigeon ou Brigitte (`qui`, sinon au hasard) sur l’écran de quelqu’un en vocal : il doit cliquer dessus 3 fois, tu es seul à voir son chrono dans Discord |
 | `/lier` | Relie ton app à ton compte Discord (une fois par appareil : Mac et PC peuvent être liés au même compte) |
 | `/delier` | Déconnecte toutes tes apps (appareil vendu ou prêté), puis refais `/lier` sur ceux que tu gardes |
 

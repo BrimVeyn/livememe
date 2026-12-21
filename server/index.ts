@@ -52,7 +52,7 @@ const server = http.createServer((req, res) => {
     try {
       if (pathname === '/bundle') return res.end(`told ${publishBundle(body)} app(s)\n`);
       const meme = JSON.parse(body);
-      if (meme.pest) return res.end(`${JSON.stringify(await releasePest(String(meme.pest)))}\n`); // test /nuisible without Discord
+      if (meme.pest) return res.end(`${JSON.stringify(await releasePest(String(meme.pest), meme.kind ?? 'pigeon'))}\n`); // test /nuisible without Discord
       res.end(`sent to ${broadcast({ ...meme, ...(await resolveMedia(meme.url, meme.kind)) })}\n`);
     } catch (e) {
       res.writeHead(400).end(`${(e as Error).message}\n`);
@@ -325,9 +325,10 @@ function deliver(msg: string, guild?: Guild | null) {
   return n;
 }
 
-// --- /nuisible: a pigeon on one person's screen until they kill it ------------------
+// --- /nuisible: a pest on one person's screen until they kill it --------------------
 
 const PEST_MS = 60_000; // then it leaves by itself, e.g. when a game holds the mouse
+type PestKind = 'pigeon' | 'brigitte';
 type PestResult = { how: 'killed' | 'skipped' | 'timeout'; seconds: number };
 const pests = new Map<string, { id: string; end: (how: PestResult['how']) => void }>(); // by target
 
@@ -335,7 +336,7 @@ const pestPeers = (userId: string) =>
   [...(wss.clients as Set<Peer>)].filter((ws) => ws.readyState === ws.OPEN && ws.userId === userId && ws.pest);
 
 // Shows on all their devices; the first one to kill it ends it everywhere.
-function releasePest(userId: string): Promise<PestResult> {
+function releasePest(userId: string, kind: PestKind): Promise<PestResult> {
   const id = crypto.randomUUID();
   const start = Date.now();
   return new Promise((resolve) => {
@@ -348,7 +349,7 @@ function releasePest(userId: string): Promise<PestResult> {
       resolve({ how, seconds: (Date.now() - start) / 1000 });
     }
     pests.set(userId, { id, end });
-    pestPeers(userId).forEach((ws) => send(ws, { type: 'pest', id }));
+    pestPeers(userId).forEach((ws) => send(ws, { type: 'pest', id, kind }));
   });
 }
 
@@ -376,8 +377,11 @@ if (process.env.DISCORD_TOKEN) {
 
   const pestCommand = new SlashCommandBuilder()
     .setName('nuisible')
-    .setDescription("Lâche un pigeon sur l'écran de quelqu'un en vocal")
-    .addUserOption((o) => o.setName('cible').setDescription('La victime').setRequired(true));
+    .setDescription("Lâche un nuisible sur l'écran de quelqu'un en vocal")
+    .addUserOption((o) => o.setName('cible').setDescription('La victime').setRequired(true))
+    .addStringOption((o) =>
+      o.setName('qui').setDescription('Au hasard si tu ne choisis pas').addChoices({ name: 'Pigeon', value: 'pigeon' }, { name: 'Brigitte', value: 'brigitte' }),
+    );
 
   const bot = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
   // Guild commands show up instantly, global ones can lag.
@@ -426,23 +430,28 @@ if (process.env.DISCORD_TOKEN) {
         : !pestPeers(user.id).length
           ? `${name} n'a pas l'app ouverte, ou pas encore la dernière version.`
           : pests.has(user.id)
-            ? `${name} a déjà un pigeon sur les bras.`
+            ? `${name} a déjà un nuisible sur les bras.`
             : '';
       if (no) {
         await i.reply({ content: no, flags: MessageFlags.Ephemeral });
         return;
       }
-      const result = releasePest(user.id);
+      const kind = (i.options.getString('qui') ?? (Math.random() < 0.5 ? 'pigeon' : 'brigitte')) as PestKind;
+      const [icon, released, yours, left] =
+        kind === 'brigitte'
+          ? ['🚬', 'Brigitte lâchée', 'Brigitte', 'Elle est repartie toute seule']
+          : ['🐦', 'Pigeon lâché', 'ton pigeon', 'Il est reparti tout seul'];
+      const result = releasePest(user.id, kind);
       // Only the sender sees this, nothing shows in the channel. <t:…:R> is a live counter.
-      await i.reply({ content: `🐦 Pigeon lâché chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…`, flags: MessageFlags.Ephemeral });
+      await i.reply({ content: `${icon} ${released} chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…`, flags: MessageFlags.Ephemeral });
       const { how, seconds } = await result;
       const time = `${seconds.toFixed(1).replace('.', ',')} s`;
       await i.editReply(
         how === 'killed'
-          ? `🪶 **${name}** a mis **${time}** à tuer ton pigeon.`
+          ? `${icon} **${name}** a mis **${time}** à se débarrasser de ${yours}.`
           : how === 'skipped'
-            ? `🐦 **${name}** a triché : pigeon chassé au raccourci clavier après ${time}.`
-            : `🐦 **${name}** n'a pas réussi à tuer le pigeon en ${PEST_MS / 1000} s. Il est reparti tout seul.`,
+            ? `${icon} **${name}** a triché avec le raccourci clavier après ${time}.`
+            : `${icon} **${name}** n'a pas réussi en ${PEST_MS / 1000} s. ${left}.`,
       );
       return;
     }

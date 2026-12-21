@@ -52,8 +52,11 @@ type PestEnd = 'killed' | 'skipped';
 // Set by boot.ts when running a downloaded bundle: tells it the start went well.
 declare var bootOk: (() => void) | undefined;
 
+type PestKind = 'pigeon' | 'brigitte';
+
 interface Pest {
   id: string;
+  kind?: PestKind;
 }
 
 interface PestApi {
