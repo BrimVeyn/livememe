@@ -229,25 +229,44 @@ wss.on('connection', (ws: Peer) => {
     ws.userId = msg.token ? links[msg.token] : undefined;
     console.log(`client connected (${ws.userId ? `user ${ws.userId}` : 'not linked'}, ${wss.clients.size} total)`);
     if (ws.userId) return send(ws, { type: 'linked' });
-    do ws.code = String(crypto.randomInt(100000, 1000000));
-    while (pending.has(ws.code));
-    pending.set(ws.code, ws);
-    send(ws, { type: 'code', code: ws.code });
+    askForCode(ws);
   });
   ws.on('close', () => ws.code && pending.delete(ws.code));
 });
 setInterval(() => wss.clients.forEach((ws) => ws.ping()), 30_000); // keeps proxies from closing idle sockets
+
+function askForCode(ws: Peer) {
+  do ws.code = String(crypto.randomInt(100000, 1000000));
+  while (pending.has(ws.code));
+  pending.set(ws.code, ws);
+  send(ws, { type: 'code', code: ws.code });
+}
+
+const saveLinks = () => fs.writeFileSync(LINKS_FILE, JSON.stringify(links, null, 2));
 
 function link(code: string, userId: string) {
   const ws = pending.get(code);
   if (!ws) return false;
   const token = crypto.randomUUID();
   links[token] = userId;
-  fs.writeFileSync(LINKS_FILE, JSON.stringify(links, null, 2));
+  saveLinks();
   pending.delete(code);
   ws.userId = userId;
   send(ws, { type: 'linked', token });
   return true;
+}
+
+// Forgets every app linked to this account; the open ones show a new code right away.
+function unlinkAll(userId: string) {
+  let n = 0;
+  for (const token in links) if (links[token] === userId) (delete links[token], n++);
+  saveLinks();
+  for (const ws of wss.clients as Set<Peer>) {
+    if (ws.userId !== userId) continue;
+    ws.userId = undefined;
+    askForCode(ws);
+  }
+  return n;
 }
 
 // With a guild: only apps whose owner sits in one of its voice channels.
@@ -300,10 +319,12 @@ if (process.env.DISCORD_TOKEN) {
     .setDescription('Relie ton app LiveMeme à ton compte Discord')
     .addStringOption((o) => o.setName('code').setDescription("Le code affiché dans le menu de l'app").setRequired(true));
 
+  const unlinkCommand = new SlashCommandBuilder().setName('delier').setDescription('Déconnecte toutes tes apps LiveMeme (PC vendu, prêté…)');
+
   const bot = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
   // Guild commands show up instantly, global ones can lag.
   const register = (g: Guild) =>
-    g.commands.set([memeCommand, stopCommand, clearCommand, linkCommand]).then(
+    g.commands.set([memeCommand, stopCommand, clearCommand, linkCommand, unlinkCommand]).then(
       () => console.log(`discord: commands ready on "${g.name}"`),
       (e: Error) => console.error(`discord: commands failed on "${g.name}": ${e.message}`),
     );
@@ -319,6 +340,14 @@ if (process.env.DISCORD_TOKEN) {
       const ok = link(i.options.getString('code', true).trim(), i.user.id);
       await i.reply({
         content: ok ? 'App liée à ton compte. Tu verras les mèmes quand tu es en vocal.' : "Code inconnu : regarde celui affiché dans le menu de l'app.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    if (i.commandName === 'delier') {
+      const n = unlinkAll(i.user.id);
+      await i.reply({
+        content: n ? `${n} app(s) déconnectée(s). Refais /lier avec le code de chaque appareil que tu gardes.` : "Aucune app n'était liée à ton compte.",
         flags: MessageFlags.Ephemeral,
       });
       return;
