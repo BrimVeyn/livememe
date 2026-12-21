@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; media-src https: http:; style-src 'unsafe-inline'; script-src 'self'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https: http: data:; media-src https: http:; style-src 'unsafe-inline'; script-src 'self'" />
 <style>
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
   body { display: grid; padding: 32px; box-sizing: border-box; font-family: system-ui, sans-serif; }
@@ -30,6 +30,12 @@
     text-transform: uppercase; -webkit-text-stroke: 1.5px #000; paint-order: stroke fill; text-shadow: 0 2px 8px #000a;
   }
   #caption:empty { display: none; }
+
+  .pest { position: fixed; inset: 0; overflow: hidden; }
+  .pest > * { position: absolute; top: 0; left: 0; }
+  .pest .bird { will-change: transform; }
+  .pest .feather { width: 48px; height: 48px; }
+  .pest .shadow { width: 100px; height: 22px; background: radial-gradient(closest-side, #1e1b3c80, #1e1b3c00); }
 </style>
 </head>
 <body>
@@ -39,5 +45,6 @@
   <div id="caption"></div>
 </div>
 <script src="out/overlay.js"></script>
+<script src="out/pest.js"></script>
 </body>
 </html>

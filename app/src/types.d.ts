@@ -46,6 +46,20 @@ interface OverlayConfig {
   volume: number;
 }
 
+// How a pigeon ended: clicked to death, or chased with the skip shortcut.
+type PestEnd = 'killed' | 'skipped';
+
+interface Pest {
+  id: string;
+}
+
+interface PestApi {
+  hover(on: boolean): void;
+  done(id: string, how: PestEnd): void;
+}
+
+declare const pestApi: PestApi; // overlay-preload.ts
+
 // settings.html gets `lm` from the preload; overlay.html exposes these to main via executeJavaScript.
 interface Window {
   lm: LmApi;
@@ -53,4 +67,7 @@ interface Window {
   skip(): void;
   clearAll(): void;
   configure(c: OverlayConfig): void;
+  visible(what: 'meme' | 'pest', on: boolean): void;
+  pest(p: Pest): void;
+  pestEnd(how?: PestEnd): void;
 }

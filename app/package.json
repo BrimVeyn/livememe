@@ -1,7 +1,7 @@
 {
   "name": "livememe",
   "productName": "LiveMeme",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "main": "out/main.js",
   "scripts": {
     "build": "tsc",
@@ -21,6 +21,7 @@
       "out/*.js",
       "*.html",
       "*.png",
+      "*.webp",
       "config.json"
     ],
     "mac": {

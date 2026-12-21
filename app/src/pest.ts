@@ -1,0 +1,254 @@
+// /nuisible: a pigeon lives on the target's screen until they click it LIVES times.
+// The overlay stays click-through: main only catches the mouse while it is over the bird (pestApi.hover).
+{
+  // Layout of pigeon.webp, see art/build.sh.
+  const CELL = 384;
+  const COLS = 8;
+  const CLIPS = { walk: [0, 16, 26], idle: [16, 24, 12], fly: [40, 12, 26], dead: [52, 1, 1] } as const; // first frame, count, fps
+  const FEATHER = 53;
+  const LIVES = 3;
+  const SIZE = 210; // px on screen for a cell
+  const FEET = 0.93; // height of the feet in a cell
+
+  type Clip = keyof typeof CLIPS;
+  const rand = (min: number, max: number) => min + Math.random() * (max - min);
+  const el = <T extends HTMLElement>(tag: string, className: string) =>
+    Object.assign(document.createElement(tag), { className }) as T;
+
+  let end: ((how?: PestEnd) => void) | null = null; // ends the current pigeon; with a reason, tells the server
+
+  window.pestEnd = (how) => end?.(how);
+
+  window.pest = async ({ id }) => {
+    end?.(); // at most one pigeon: a leaving one is dropped by the second call
+    end?.();
+    const sheet = new Image();
+    sheet.src = 'pigeon.webp';
+    let live = true;
+    let raf = 0;
+    const stage = el('div', 'pest');
+    const audio = new AudioContext();
+
+    const finish = () => {
+      live = false;
+      cancelAnimationFrame(raf);
+      removeEventListener('mousemove', onMove);
+      removeEventListener('mousedown', onDown);
+      stage.remove();
+      audio.close();
+      if (end === stop) end = null;
+      pestApi.hover(false);
+      window.visible('pest', false);
+    };
+    const report = (how: PestEnd) => pestApi.done(id, how);
+    const stop = (how?: PestEnd) => {
+      if (how && lives > 0) report(how);
+      if (how || !stage.isConnected || deadAt || leaving) return finish();
+      // Time is up: it flies away, out of reach.
+      leaving = true;
+      lives = 0;
+      go(performance.now(), { x: x > innerWidth / 2 ? innerWidth + SIZE : -SIZE, y: -20 }, true, 700);
+    };
+    end = stop;
+
+    // --- Sprite ---
+    const canvas = el<HTMLCanvasElement>('canvas', 'bird');
+    const px = Math.min(CELL, Math.round(SIZE * devicePixelRatio));
+    canvas.width = canvas.height = px;
+    canvas.style.width = canvas.style.height = `${SIZE}px`;
+    const ctx = canvas.getContext('2d')!;
+    const shadow = el('div', 'shadow');
+    stage.append(shadow, canvas);
+    const drawCell = (c: CanvasRenderingContext2D, i: number, size: number) => {
+      c.clearRect(0, 0, size, size);
+      c.drawImage(sheet, (i % COLS) * CELL, Math.floor(i / COLS) * CELL, CELL, CELL, 0, 0, size, size);
+    };
+
+    // --- State: x, y are where the feet stand ---
+    let lives = LIVES;
+    let clip: Clip = 'fly';
+    let clipStart = 0;
+    let drawn = -1;
+    const fromLeft = Math.random() < 0.5;
+    let x = fromLeft ? -SIZE : innerWidth + SIZE;
+    let y = innerHeight * 0.3;
+    let from = { x, y };
+    let to = { x, y };
+    let legStart = 0;
+    let legMs = 0;
+    let idleUntil = 0;
+    let faceRight = fromLeft;
+    let lift = 0;
+    let spin = 0;
+    let deadAt = 0;
+    let leaving = false;
+    let mouse = { x: -1e4, y: -1e4 };
+    let hovering = false;
+
+    const setClip = (c: Clip, now: number) => {
+      if (clip === c) return;
+      clip = c;
+      clipStart = now;
+    };
+    const go = (now: number, dest: { x: number; y: number }, fly: boolean, speed: number) => {
+      from = { x, y };
+      to = dest;
+      faceRight = to.x >= x;
+      legStart = now;
+      legMs = Math.max(300, (Math.hypot(to.x - x, to.y - y) / speed) * 1000);
+      idleUntil = 0;
+      setClip(fly ? 'fly' : 'walk', now);
+    };
+    const spot = () => ({ x: rand(SIZE * 0.6, innerWidth - SIZE * 0.6), y: rand(SIZE * 1.2, innerHeight - 12) });
+    const wander = (now: number) => {
+      if (Math.random() < 0.35) return go(now, spot(), true, 520);
+      const step = rand(160, 460) * (x < innerWidth * 0.25 ? 1 : x > innerWidth * 0.75 ? -1 : Math.random() < 0.5 ? 1 : -1);
+      go(now, { x: x + step, y: Math.min(innerHeight - 12, Math.max(SIZE * 1.2, y + rand(-40, 40))) }, false, 86); // matches the stride: the feet don't slide
+    };
+    const flee = (now: number) => {
+      // Far side of the screen from where it was hit.
+      const dest = spot();
+      dest.x = x > innerWidth / 2 ? rand(SIZE * 0.6, innerWidth * 0.35) : rand(innerWidth * 0.65, innerWidth - SIZE * 0.6);
+      go(now, dest, true, 1000);
+    };
+
+    // --- Mouse ---
+    const over = () => {
+      const dx = (mouse.x - x) / (SIZE * 0.36);
+      const dy = (mouse.y - (y - lift - SIZE * 0.5)) / (SIZE * 0.46);
+      return lives > 0 && dx * dx + dy * dy < 1;
+    };
+    const onMove = (e: MouseEvent) => (mouse = { x: e.clientX, y: e.clientY });
+    const onDown = (e: MouseEvent) => {
+      onMove(e);
+      if (!over()) return;
+      const now = performance.now();
+      lives--;
+      feathers(lives ? 5 : 14);
+      if (lives) {
+        squawk();
+        flee(now);
+      } else {
+        report('killed');
+        squawk(true);
+        setClip('dead', now);
+        deadAt = now;
+        from = { x, y: y - lift };
+        lift = 0;
+      }
+    };
+
+    const feathers = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        const f = el<HTMLCanvasElement>('canvas', 'feather');
+        f.width = f.height = 96;
+        drawCell(f.getContext('2d')!, FEATHER, 96);
+        const cx = x - 24;
+        const cy = y - lift - SIZE * 0.55;
+        const dx = rand(-130, 130);
+        const up = rand(30, 130);
+        const r = rand(0, 360);
+        stage.append(f);
+        f.animate(
+          [
+            { transform: `translate(${cx}px, ${cy}px) rotate(${r}deg) scale(.5)`, opacity: 1, easing: 'ease-out' },
+            { transform: `translate(${cx + dx}px, ${cy - up}px) rotate(${r + 90}deg) scale(1)`, opacity: 1, offset: 0.25, easing: 'ease-in-out' },
+            { transform: `translate(${cx + dx * 0.6}px, ${cy + 60}px) rotate(${r - 30}deg) scale(1)`, opacity: 1, offset: 0.65, easing: 'ease-in-out' },
+            { transform: `translate(${cx + dx * 1.3}px, ${cy + 200}px) rotate(${r + 60}deg) scale(1)`, opacity: 0 },
+          ],
+          { duration: rand(1300, 2100) },
+        ).onfinish = () => f.remove();
+      }
+    };
+
+    // --- Sound: synthesized, no files ---
+    const tone = (at: number, ms: number, f0: number, f1: number, gain: number, trill = 0) => {
+      const volume = Number(document.body.dataset.volume ?? 0.7);
+      if (!volume) return;
+      const t = audio.currentTime + at / 1000;
+      const d = ms / 1000;
+      const osc = audio.createOscillator();
+      const g = audio.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(f1, t + d);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(gain * volume, t + d * 0.25);
+      g.gain.linearRampToValueAtTime(0, t + d);
+      osc.connect(g).connect(audio.destination);
+      if (trill) {
+        const lfo = audio.createOscillator();
+        const depth = audio.createGain();
+        lfo.frequency.value = trill;
+        depth.gain.value = f0 * 0.06;
+        lfo.connect(depth).connect(osc.frequency);
+        lfo.start(t);
+        lfo.stop(t + d);
+      }
+      osc.start(t);
+      osc.stop(t + d);
+    };
+    const coo = () => {
+      tone(0, 170, 300, 340, 0.22, 24);
+      tone(210, 480, 350, 390, 0.3, 26);
+      tone(730, 260, 340, 280, 0.2, 22);
+    };
+    const squawk = (last = false) => {
+      tone(0, 110, 620, 880, 0.3);
+      tone(110, last ? 750 : 160, 820, last ? 110 : 480, 0.3, 30);
+    };
+
+    // --- Loop ---
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      if (deadAt) {
+        // Little hop while it tips over, then drops off the bottom of the screen head first.
+        const t = (now - deadAt) / 1000;
+        y = from.y - 420 * t + 1100 * t * t;
+        const tip = Math.min(1, t / 0.45);
+        spin = (faceRight ? 1 : -1) * (180 * tip * tip * (3 - 2 * tip) + Math.sin(t * 14) * 6 * tip);
+        if (y - SIZE > innerHeight) return finish();
+      } else if (idleUntil) {
+        if (now > idleUntil) wander(now);
+      } else {
+        const t = Math.min(1, (now - legStart) / legMs);
+        const e = clip === 'fly' ? t * t * (3 - 2 * t) : t;
+        x = from.x + (to.x - from.x) * e;
+        y = from.y + (to.y - from.y) * e;
+        lift = clip === 'fly' ? Math.sin(Math.PI * t) * 110 : 0;
+        if (t === 1 && leaving) return finish();
+        if (t === 1) {
+          setClip('idle', now);
+          idleUntil = now + rand(1100, 2600);
+          if (Math.random() < 0.7) coo();
+        }
+      }
+
+      const [first, count, fps] = CLIPS[clip];
+      const frame = first + (Math.floor(((now - clipStart) / 1000) * fps) % count);
+      if (frame !== drawn) drawCell(ctx, (drawn = frame), px);
+      const top = y - lift - SIZE * FEET;
+      canvas.style.transform = `translate(${x - SIZE / 2}px, ${top}px) rotate(${spin}deg) scaleX(${faceRight ? 1 : -1})`;
+      const far = 1 - lift / 220;
+      shadow.style.transform = `translate(${x - 50}px, ${y - 11}px) scale(${far})`;
+      shadow.style.opacity = deadAt ? '0' : String(0.9 * far);
+
+      if (over() !== hovering) pestApi.hover((hovering = !hovering));
+    };
+
+    try {
+      await sheet.decode();
+    } catch {
+      return; // sheet missing: the server's timeout ends the round
+    }
+    if (!live) return;
+    document.body.append(stage);
+    window.visible('pest', true);
+    addEventListener('mousemove', onMove);
+    addEventListener('mousedown', onDown);
+    const now = performance.now();
+    clipStart = now;
+    go(now, { x: innerWidth * rand(0.3, 0.7), y: innerHeight * rand(0.5, 0.85) }, true, 620);
+    raf = requestAnimationFrame(tick);
+  };
+}

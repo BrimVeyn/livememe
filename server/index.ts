@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
-import { Client, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder, type Guild } from 'discord.js';
+import { Client, escapeMarkdown, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder, type Guild } from 'discord.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 
 const PORT = Number(process.env.PORT || 3210);
@@ -32,6 +32,7 @@ interface MemeInput {
 interface Peer extends WebSocket {
   userId?: string;
   code?: string;
+  pest?: boolean; // app recent enough for /nuisible
 }
 
 fs.rmSync(MEDIA_DIR, { recursive: true, force: true });
@@ -49,6 +50,7 @@ const server = http.createServer((req, res) => {
   req.on('end', async () => {
     try {
       const meme = JSON.parse(body);
+      if (meme.pest) return res.end(`${JSON.stringify(await releasePest(String(meme.pest)))}\n`); // test /nuisible without Discord
       res.end(`sent to ${broadcast({ ...meme, ...(await resolveMedia(meme.url, meme.kind)) })}\n`);
     } catch (e) {
       res.writeHead(400).end(`${(e as Error).message}\n`);
@@ -219,13 +221,19 @@ const send = (ws: Peer, msg: object) => ws.readyState === ws.OPEN && ws.send(JSO
 const wss = new WebSocketServer({ server });
 wss.on('connection', (ws: Peer) => {
   ws.on('message', (raw) => {
-    let msg: { type?: string; token?: string };
+    let msg: { type?: string; token?: string; pest?: boolean; id?: string; how?: string };
     try {
       msg = JSON.parse(String(raw));
     } catch {
       return;
     }
+    if (msg.type === 'pest-done') {
+      const pest = ws.userId ? pests.get(ws.userId) : undefined;
+      if (pest && pest.id === msg.id) pest.end(msg.how === 'killed' ? 'killed' : 'skipped');
+      return;
+    }
     if (msg.type !== 'hello') return;
+    ws.pest = msg.pest === true;
     ws.userId = msg.token ? links[msg.token] : undefined;
     console.log(`client connected (${ws.userId ? `user ${ws.userId}` : 'not linked'}, ${wss.clients.size} total)`);
     if (ws.userId) return send(ws, { type: 'linked' });
@@ -299,6 +307,33 @@ function deliver(msg: string, guild?: Guild | null) {
   return n;
 }
 
+// --- /nuisible: a pigeon on one person's screen until they kill it ------------------
+
+const PEST_MS = 60_000; // then it leaves by itself, e.g. when a game holds the mouse
+type PestResult = { how: 'killed' | 'skipped' | 'timeout'; seconds: number };
+const pests = new Map<string, { id: string; end: (how: PestResult['how']) => void }>(); // by target
+
+const pestPeers = (userId: string) =>
+  [...(wss.clients as Set<Peer>)].filter((ws) => ws.readyState === ws.OPEN && ws.userId === userId && ws.pest);
+
+// Shows on all their devices; the first one to kill it ends it everywhere.
+function releasePest(userId: string): Promise<PestResult> {
+  const id = crypto.randomUUID();
+  const start = Date.now();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => end('timeout'), PEST_MS);
+    function end(how: PestResult['how']) {
+      clearTimeout(timer);
+      pests.delete(userId);
+      // The killer's own screen plays the fall, so only clear the others.
+      if (how === 'timeout' || pestPeers(userId).length > 1) setTimeout(() => pestPeers(userId).forEach((ws) => send(ws, { type: 'pest-end' })), how === 'killed' ? 2000 : 0);
+      resolve({ how, seconds: (Date.now() - start) / 1000 });
+    }
+    pests.set(userId, { id, end });
+    pestPeers(userId).forEach((ws) => send(ws, { type: 'pest', id }));
+  });
+}
+
 server.listen(PORT, HOST, () => console.log(`listening on ${HOST ?? '*'}:${PORT}`));
 
 // --- Discord ---------------------------------------------------------------------
@@ -321,10 +356,15 @@ if (process.env.DISCORD_TOKEN) {
 
   const unlinkCommand = new SlashCommandBuilder().setName('delier').setDescription('Déconnecte toutes tes apps LiveMeme (PC vendu, prêté…)');
 
+  const pestCommand = new SlashCommandBuilder()
+    .setName('nuisible')
+    .setDescription("Lâche un pigeon sur l'écran de quelqu'un en vocal")
+    .addUserOption((o) => o.setName('cible').setDescription('La victime').setRequired(true));
+
   const bot = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
   // Guild commands show up instantly, global ones can lag.
   const register = (g: Guild) =>
-    g.commands.set([memeCommand, stopCommand, clearCommand, linkCommand, unlinkCommand]).then(
+    g.commands.set([memeCommand, stopCommand, clearCommand, linkCommand, unlinkCommand, pestCommand]).then(
       () => console.log(`discord: commands ready on "${g.name}"`),
       (e: Error) => console.error(`discord: commands failed on "${g.name}": ${e.message}`),
     );
@@ -356,6 +396,36 @@ if (process.env.DISCORD_TOKEN) {
       const stop = i.commandName === 'stop';
       const n = deliver(JSON.stringify({ type: stop ? 'stop' : 'clear' }), i.guild);
       await i.reply({ content: `${stop ? 'Mème coupé' : 'File vidée'} pour ${n} personne(s) en vocal.`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (i.commandName === 'nuisible') {
+      if (!i.inCachedGuild()) return;
+      const user = i.options.getUser('cible', true);
+      const name = escapeMarkdown(i.options.getMember('cible')?.displayName ?? user.displayName);
+      const by = i.member.displayName;
+      const no = !i.guild.voiceStates.cache.get(user.id)?.channelId
+        ? `${name} n'est pas en vocal.`
+        : !pestPeers(user.id).length
+          ? `${name} n'a pas l'app ouverte, ou pas encore la dernière version.`
+          : pests.has(user.id)
+            ? `${name} a déjà un pigeon sur les bras.`
+            : '';
+      if (no) {
+        await i.reply({ content: no, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const result = releasePest(user.id);
+      // <t:…:R> is a live counter in everyone's Discord.
+      await i.reply(`🐦 ${escapeMarkdown(by)} a lâché un pigeon chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…`);
+      const { how, seconds } = await result;
+      const time = `${seconds.toFixed(1).replace('.', ',')} s`;
+      await i.editReply(
+        how === 'killed'
+          ? `🪶 **${name}** a mis **${time}** à tuer le pigeon de ${escapeMarkdown(by)}.`
+          : how === 'skipped'
+            ? `🐦 **${name}** a triché : pigeon chassé au raccourci clavier après ${time}.`
+            : `🐦 **${name}** n'a pas réussi à tuer le pigeon en ${PEST_MS / 1000} s. Il est reparti tout seul.`,
+      );
       return;
     }
     if (i.commandName !== 'meme') return;

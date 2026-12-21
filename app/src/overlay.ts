@@ -16,9 +16,18 @@
 
   document.body.dataset.pos = 'center';
 
+  // main hides the window when nothing is on it: no compositing cost while idle.
+  const onScreen = new Set<string>();
+  window.visible = (what, on) => {
+    if (on) onScreen.add(what);
+    else onScreen.delete(what);
+    document.title = onScreen.size ? 'show' : 'idle';
+  };
+
   window.configure = (c) => {
     document.body.dataset.pos = c.position;
     volume = c.volume;
+    document.body.dataset.volume = String(volume); // read by pest.ts
     const playing = document.querySelector<HTMLVideoElement>('#media video');
     if (playing) playing.volume = volume;
   };
@@ -51,14 +60,14 @@
   async function next(): Promise<void> {
     const item = queue.shift();
     if (!item) {
-      document.title = 'idle'; // main hides the window: no compositing cost while nothing shows
+      window.visible('meme', false);
       busy = false;
       return;
     }
     busy = true;
     const { m, el } = item;
     if (!failed.has(el)) {
-      document.title = 'show';
+      window.visible('meme', true);
       // Scale to fill the zone, low-res memes included (CSS max-* only shrinks).
       const w = el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth;
       const h = el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;

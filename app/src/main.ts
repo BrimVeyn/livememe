@@ -80,7 +80,12 @@ app.whenReady().then(() => {
     show: false,
     ...(process.platform === 'darwin' && { type: 'panel' }),
     // backgroundThrottling off: memes preload while the window is still hidden.
-    webPreferences: { autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false },
+    webPreferences: {
+      autoplayPolicy: 'no-user-gesture-required',
+      backgroundThrottling: false,
+      preload: path.join(__dirname, 'overlay-preload.js'),
+    },
+    acceptFirstMouse: true, // the pigeon must take the first click
   });
   overlay.setIgnoreMouseEvents(true);
   overlay.setAlwaysOnTop(true, 'screen-saver');
@@ -90,6 +95,8 @@ app.whenReady().then(() => {
   overlay.on('page-title-updated', (e, title) => {
     e.preventDefault();
     showing = title === 'show';
+    // Click-through either way; while shown, the page also sees the cursor (pigeon).
+    overlay.setIgnoreMouseEvents(true, { forward: showing });
     if (showing) overlay.showInactive();
     else overlay.hide();
   });
@@ -112,25 +119,30 @@ app.whenReady().then(() => {
 });
 
 const run = (js: string) => overlay.webContents.executeJavaScript(js);
-const skip = () => run('skip()');
+const skip = () => run(`skip(); pestEnd('skipped')`);
 
 // --- Server connection ---------------------------------------------------------
 
 type ServerMessage =
   | ({ type: 'meme' } & Meme)
+  | ({ type: 'pest' } & Pest)
+  | { type: 'pest-end' }
   | { type: 'stop' }
   | { type: 'clear' }
   | { type: 'code'; code: string }
   | { type: 'linked'; token?: string };
 
+let ws: WebSocket;
 function connect() {
-  const ws = new WebSocket(SERVER);
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: settings.token }));
+  ws = new WebSocket(SERVER);
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: settings.token, pest: true }));
   ws.onmessage = (e) => {
     const data = String(e.data);
     const msg = JSON.parse(data) as ServerMessage;
     if (msg.type === 'meme') run(`play(${data})`); // server JSON is a valid JS literal
-    if (msg.type === 'stop') skip();
+    if (msg.type === 'pest') run(`pest(${data})`);
+    if (msg.type === 'pest-end') run('pestEnd()');
+    if (msg.type === 'stop') run('skip()');
     if (msg.type === 'clear') run('clearAll()');
     if (msg.type === 'code') {
       setLink({ state: 'code', code: msg.code });
@@ -296,6 +308,11 @@ ipcMain.on('test', () => {
   run(`play(${JSON.stringify(meme)})`);
 });
 ipcMain.on('open-update', () => installUpdate());
+// Catch the mouse only while it is over the pigeon.
+ipcMain.on('pest-hover', (_, on: boolean) => overlay.setIgnoreMouseEvents(!on, { forward: showing }));
+ipcMain.on('pest-done', (_, id: string, how: PestEnd) => {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'pest-done', id, how }));
+});
 
 // --- Updates -------------------------------------------------------------------
 
