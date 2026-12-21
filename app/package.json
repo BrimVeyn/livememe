@@ -5,7 +5,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --mac --win"
+    "dist": "electron-builder --mac --win",
+    "release": "electron-builder --mac --win --publish always"
   },
   "devDependencies": {
     "electron": "^45.8.2",
@@ -27,6 +28,14 @@
     },
     "win": {
       "target": "nsis"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "nbardavid",
+      "repo": "livememe"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

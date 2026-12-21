@@ -39,7 +39,16 @@
   <div id="caption"></div>
 </div>
 <script>
-  document.body.dataset.pos = new URLSearchParams(location.search).get('position') || 'center';
+  document.body.dataset.pos = 'center';
+  let volume = 0.7;
+
+  // Called by main.js on load and whenever a setting changes.
+  function configure(c) {
+    document.body.dataset.pos = c.position;
+    volume = c.volume;
+    const playing = document.querySelector('#media video');
+    if (playing) playing.volume = volume;
+  }
 
   const IMAGE_MS = 6000;
   const VIDEO_MAX_MS = 5 * 60_000; // same cap as the server's downloads; also covers direct links and stalled videos
@@ -95,6 +104,7 @@
       $('card').classList.add('show');
       const skipped = new Promise((r) => (skipCurrent = r));
       if (m.kind === 'video') {
+        el.volume = volume;
         el.play().catch(() => {});
         await Promise.race([new Promise((r) => (el.onended = el.onerror = r)), sleep(VIDEO_MAX_MS), skipped]);
         el.pause();
