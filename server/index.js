@@ -115,11 +115,16 @@ if (process.env.DISCORD_TOKEN) {
 
   const bot = new Client({ intents: [GatewayIntentBits.Guilds] });
   // Guild commands show up instantly, global ones can lag.
+  const register = (g) =>
+    g.commands.set([command]).then(
+      () => console.log(`discord: /meme ready on "${g.name}"`),
+      (e) => console.error(`discord: /meme failed on "${g.name}": ${e.message}`),
+    );
   bot.once(Events.ClientReady, () => {
     console.log(`discord: logged in as ${bot.user.tag}`);
-    bot.guilds.cache.forEach((g) => g.commands.set([command]));
+    bot.guilds.cache.forEach(register);
   });
-  bot.on(Events.GuildCreate, (g) => g.commands.set([command]));
+  bot.on(Events.GuildCreate, register);
 
   bot.on(Events.InteractionCreate, async (i) => {
     if (!i.isChatInputCommand() || i.commandName !== 'meme') return;
