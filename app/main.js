@@ -18,6 +18,7 @@ let overlay, prefs, tray;
 let link = { state: 'connecting', code: '' }; // connecting | code | linked
 let update = null; // { version, url, dmg, installing } when a newer macOS build exists
 let prefsShownOnce = false;
+let showing = false; // a meme is on screen
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', openPrefs);
@@ -27,6 +28,11 @@ app.on('window-all-closed', () => {}); // live in the tray
 app.on('will-quit', () => globalShortcut.unregisterAll());
 
 app.whenReady().then(() => {
+  // Launch at login is on by default (first run of a packaged build); the switch can turn it off.
+  if (app.isPackaged && settings.loginDefaultApplied === undefined) {
+    app.setLoginItemSettings({ openAtLogin: true });
+    saveSettings({ loginDefaultApplied: true });
+  }
   // Transparent, click-through window over a whole screen, always there:
   // showing a meme is just DOM, no window to open.
   overlay = new BrowserWindow({
@@ -50,8 +56,9 @@ app.whenReady().then(() => {
   // overlay.html sets its title to 'show' / 'idle' around each meme.
   overlay.on('page-title-updated', (e, title) => {
     e.preventDefault();
-    if (title === 'show') overlay.showInactive();
-    if (title === 'idle') overlay.hide();
+    showing = title === 'show';
+    if (showing) overlay.showInactive();
+    else overlay.hide();
   });
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => (applySettings(), pushState()));
 
@@ -126,7 +133,7 @@ function refreshMenu() {
       { label: 'Couper le mème en cours', accelerator: SKIP_KEY, click: skip },
       { label: 'Son coupé', type: 'checkbox', checked: settings.muted, click: (i) => setSetting('muted', i.checked) },
       { label: 'Réglages…', click: openPrefs },
-      ...(update ? [{ label: update.installing ? 'Mise à jour…' : `Mettre à jour (${update.version})`, enabled: !update.installing, click: installUpdate }] : []),
+      ...(update ? [{ label: update.installing ? 'Mise à jour…' : `Mettre à jour (${update.version})`, enabled: !update.installing, click: () => installUpdate() }] : []),
       { type: 'separator' },
       { label: 'Quitter', click: () => app.quit() },
     ]),
@@ -202,17 +209,28 @@ ipcMain.on('copy', (_, text) => clipboard.writeText(String(text)));
 ipcMain.on('test', () =>
   run(`play(${JSON.stringify({ kind: 'image', url: TEST_IMAGE, caption: 'Ça s’affichera ici', author: { name: 'Test' }, delay: 0 })})`),
 );
-ipcMain.on('open-update', installUpdate);
+ipcMain.on('open-update', () => installUpdate());
 
 // --- Updates -----------------------------------------------------------------
 
+// Updates install by themselves, between two memes: the app restarts in about a second.
+function whenIdle(fn) {
+  if (showing) return setTimeout(() => whenIdle(fn), 30_000);
+  fn();
+}
+
+let winUpdaterReady = false;
 function checkUpdates() {
   if (!app.isPackaged) return;
   if (process.platform === 'win32') {
-    // Downloads in the background, installs when the app quits.
-    return require('electron-updater').autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+    const { autoUpdater } = require('electron-updater');
+    if (!winUpdaterReady) {
+      winUpdaterReady = true;
+      autoUpdater.on('update-downloaded', () => whenIdle(() => autoUpdater.quitAndInstall(true, true)));
+    }
+    return autoUpdater.checkForUpdates().catch(() => {});
   }
-  // macOS refuses to self-update an unsigned app, so we point to the download instead.
+  // macOS: unsigned, so no Squirrel; installUpdate() swaps the .app itself.
   fetch(`https://api.github.com/repos/${REPO}/releases/latest`)
     .then((r) => r.json())
     .then((r) => {
@@ -222,6 +240,7 @@ function checkUpdates() {
       update = { version, url: r.html_url, dmg };
       refreshMenu();
       pushState();
+      whenIdle(() => installUpdate({ auto: true }));
     })
     .catch(() => {});
 }
@@ -230,7 +249,7 @@ function checkUpdates() {
 // swaps the .app in place and reopens it. Downloaded by the app (not a browser),
 // so no quarantine flag and no Gatekeeper prompt. Falls back to the release page
 // when the bundle can't be replaced (translocated or read-only location).
-async function installUpdate() {
+async function installUpdate({ auto = false } = {}) {
   if (!update || update.installing) return;
   const bundle = path.resolve(app.getPath('exe'), '../../..');
   const writable = (() => {
@@ -242,7 +261,8 @@ async function installUpdate() {
     }
   })();
   if (!update.dmg || !bundle.endsWith('.app') || bundle.includes('/AppTranslocation/') || !writable) {
-    return shell.openExternal(update.url);
+    // Can't swap in place: leave the menu/settings button, open the page only on a click.
+    return auto ? undefined : shell.openExternal(update.url);
   }
   update.installing = true;
   refreshMenu();
@@ -270,6 +290,6 @@ async function installUpdate() {
     update.installing = false;
     refreshMenu();
     pushState();
-    shell.openExternal(update.url);
+    if (!auto) shell.openExternal(update.url);
   }
 }
