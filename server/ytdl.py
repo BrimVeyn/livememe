@@ -5,6 +5,7 @@
 # one JSON reply per line on stdout {"id", "error"?}. Logs go to stderr.
 import json
 import os
+import shutil
 import sys
 import threading
 
@@ -13,6 +14,10 @@ import yt_dlp  # noqa: E402
 from yt_dlp.utils import match_filter_func  # noqa: E402
 
 out_lock = threading.Lock()
+# YouTube needs a JS runtime to solve its challenges, or downloads fail with 403. Bun runs the server already.
+JS = next(({name: {"path": path}} for name in ("bun", "deno", "node") if (path := shutil.which(name))), {})
+# Persisted cache (player JS, solved challenges): saves seconds per YouTube link. Off when DATA_DIR is unset (local dev).
+CACHE = os.path.join(os.environ["DATA_DIR"], "ytdlp-cache") if os.environ.get("DATA_DIR") else False
 
 
 class StderrLogger:
@@ -39,7 +44,8 @@ def download(req):
     opts = {
         "outtmpl": req["out"],
         "noplaylist": True,
-        "cachedir": False,
+        "cachedir": CACHE,
+        "js_runtimes": JS,
         "quiet": True,
         "noprogress": True,
         "logger": StderrLogger(),
@@ -57,6 +63,6 @@ def download(req):
         reply({"id": req["id"], "error": lines[-1] if lines else type(e).__name__})
 
 
-print(f"ytdl ready (yt-dlp {yt_dlp.version.__version__})", file=sys.stderr, flush=True)
+print(f"ytdl ready (yt-dlp {yt_dlp.version.__version__}, js: {', '.join(JS) or 'none'})", file=sys.stderr, flush=True)
 for line in sys.stdin:
     threading.Thread(target=download, args=(json.loads(line),), daemon=True).start()
