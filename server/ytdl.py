@@ -44,7 +44,7 @@ def download(req):
         "noprogress": True,
         "logger": StderrLogger(),
         "max_filesize": 80 * 1024 * 1024,
-        "match_filter": match_filter_func("duration <= 300"),
+        "match_filter": match_filter_func("duration <=? 300")  # <=?: Instagram gives no duration; the app still cuts at 5 min,
         "format_sort": ["res:720", "ext:mp4:m4a"],
         "merge_output_format": "mp4",
     }
