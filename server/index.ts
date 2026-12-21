@@ -402,7 +402,6 @@ if (process.env.DISCORD_TOKEN) {
       if (!i.inCachedGuild()) return;
       const user = i.options.getUser('cible', true);
       const name = escapeMarkdown(i.options.getMember('cible')?.displayName ?? user.displayName);
-      const by = i.member.displayName;
       const no = !i.guild.voiceStates.cache.get(user.id)?.channelId
         ? `${name} n'est pas en vocal.`
         : !pestPeers(user.id).length
@@ -415,13 +414,13 @@ if (process.env.DISCORD_TOKEN) {
         return;
       }
       const result = releasePest(user.id);
-      // <t:…:R> is a live counter in everyone's Discord.
-      await i.reply(`🐦 ${escapeMarkdown(by)} a lâché un pigeon chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…`);
+      // Only the sender sees this, nothing shows in the channel. <t:…:R> is a live counter.
+      await i.reply({ content: `🐦 Pigeon lâché chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…`, flags: MessageFlags.Ephemeral });
       const { how, seconds } = await result;
       const time = `${seconds.toFixed(1).replace('.', ',')} s`;
       await i.editReply(
         how === 'killed'
-          ? `🪶 **${name}** a mis **${time}** à tuer le pigeon de ${escapeMarkdown(by)}.`
+          ? `🪶 **${name}** a mis **${time}** à tuer ton pigeon.`
           : how === 'skipped'
             ? `🐦 **${name}** a triché : pigeon chassé au raccourci clavier après ${time}.`
             : `🐦 **${name}** n'a pas réussi à tuer le pigeon en ${PEST_MS / 1000} s. Il est reparti tout seul.`,
