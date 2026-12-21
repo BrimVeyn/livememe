@@ -88,6 +88,8 @@ async function resolveMedia(url: string, kind?: Kind): Promise<{ url: string; ki
   if (kind) return { url, kind }; // Discord attachments already say what they are
   const klipy = /^https:\/\/(?:www\.)?klipy\.com\/(gifs|stickers)\/([\w-]+)/.exec(url);
   if (klipy) return { url: await klipyFile(klipy[1], klipy[2]), kind: 'image' };
+  const tweet = /^https:\/\/(?:www\.|mobile\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx)\.com\/\w+\/status\/(\d+)/.exec(url);
+  if (tweet) return tweetMedia(tweet[1]);
   if (!VIDEO_SITES.test(new URL(url).hostname)) {
     const head = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5000) }).catch(() => null);
     const type = head?.ok ? (head.headers.get('content-type') ?? '') : '';
@@ -122,6 +124,23 @@ async function klipyFile(type: string, slug: string): Promise<string> {
     throw new Error('GIF KLIPY introuvable');
   }
   return gif;
+}
+
+// Tweets: yt-dlp misses photos and some videos; fxtwitter (FixTweet's public API) gives the
+// first photo, video or gif as a direct file on Twitter's own CDN.
+async function tweetMedia(id: string): Promise<{ url: string; kind: Kind }> {
+  type Media = { type: 'photo' | 'video' | 'gif'; url: string; duration?: number };
+  const res = await fetch(`https://api.fxtwitter.com/status/${id}`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+  const body = res?.ok ? ((await res.json().catch(() => null)) as { tweet?: { media?: { all?: Media[] } } } | null) : null;
+  if (!body) {
+    console.error(`fxtwitter failed for ${id}: HTTP ${res?.status}`);
+    throw new Error('impossible de lire ce tweet');
+  }
+  const media = body.tweet?.media?.all?.[0];
+  if (!media) throw new Error('pas de photo ni de vidéo dans ce tweet');
+  if (media.type === 'photo') return { url: media.url, kind: 'image' };
+  if ((media.duration ?? 0) > 300) throw new Error('vidéo trop longue (5 min max)');
+  return { url: media.url, kind: 'video' };
 }
 
 // One long-lived Python process with yt-dlp already imported (ytdl.py), restarted if it dies.
