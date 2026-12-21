@@ -4,3 +4,4 @@ dist/
 media/
 links.json
 out/
+__pycache__/
