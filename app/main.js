@@ -12,7 +12,7 @@ try {
 } catch {}
 
 let win, tray;
-let connected = false;
+let status = 'Connexion au serveur…';
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.dock?.hide();
@@ -38,32 +38,46 @@ app.whenReady().then(() => {
   win.loadFile('overlay.html', { query: { position: settings.position } });
 
   tray = new Tray(path.join(__dirname, process.platform === 'darwin' ? 'iconTemplate.png' : 'icon.png'));
-  tray.setToolTip('LiveMeme');
   refreshMenu();
   connect();
 });
 
 function connect() {
   const ws = new WebSocket(SERVER);
-  ws.onopen = () => setConnected(true);
-  ws.onmessage = (e) => win.webContents.executeJavaScript(`play(${e.data})`); // server JSON is a valid JS literal
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: settings.token }));
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'meme') win.webContents.executeJavaScript(`play(${e.data})`); // server JSON is a valid JS literal
+    if (msg.type === 'code') setStatus(`Tape /lier ${msg.code} sur Discord`, msg.code);
+    if (msg.type === 'linked') {
+      if (msg.token) saveSettings({ token: msg.token });
+      setStatus('Connecté (mèmes affichés quand tu es en vocal)');
+    }
+  };
   ws.onclose = () => {
-    setConnected(false);
+    setStatus('Connexion au serveur…');
     setTimeout(connect, 3000);
   };
   // ponytail: no client-side heartbeat, a half-open socket stays "connected" until the OS notices; add one if it bites.
 }
 
-function setConnected(v) {
-  if (connected === v) return;
-  connected = v;
+// The pairing code also sits in the macOS menu bar so nobody has to hunt for it.
+function setStatus(text, code = '') {
+  status = text;
+  tray.setTitle(code && ` ${code}`);
+  tray.setToolTip(`LiveMeme : ${text}`);
   refreshMenu();
+}
+
+function saveSettings(patch) {
+  Object.assign(settings, patch);
+  fs.writeFileSync(settingsFile, JSON.stringify(settings));
 }
 
 function refreshMenu() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: connected ? 'Connecté' : 'Connexion au serveur…', enabled: false },
+      { label: status, enabled: false },
       { type: 'separator' },
       {
         label: 'Position',
@@ -87,7 +101,6 @@ function refreshMenu() {
 }
 
 function setPosition(id) {
-  settings.position = id;
-  fs.writeFileSync(settingsFile, JSON.stringify(settings));
+  saveSettings({ position: id });
   win.webContents.executeJavaScript(`document.body.dataset.pos = ${JSON.stringify(id)}`);
 }

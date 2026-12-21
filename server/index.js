@@ -82,15 +82,61 @@ function serveMedia(name, req, res) {
   fs.createReadStream(file, { start, end }).pipe(res);
 }
 
+// Each app is linked once to a Discord account: it shows a code, the person
+// types /lier <code>, the app gets a token it sends back on every connection.
+const LINKS_FILE = path.join(import.meta.dirname, 'links.json');
+const links = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8')); // token -> Discord user id
+  } catch {
+    return {};
+  }
+})();
+const pending = new Map(); // code -> ws waiting for /lier
+const send = (ws, msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
+
 const wss = new WebSocketServer({ server });
-wss.on('connection', () => console.log(`client connected (${wss.clients.size})`));
+wss.on('connection', (ws) => {
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (msg.type !== 'hello') return;
+    ws.userId = links[msg.token];
+    console.log(`client connected (${ws.userId ? `user ${ws.userId}` : 'not linked'}, ${wss.clients.size} total)`);
+    if (ws.userId) return send(ws, { type: 'linked' });
+    do ws.code = String(crypto.randomInt(100000, 1000000));
+    while (pending.has(ws.code));
+    pending.set(ws.code, ws);
+    send(ws, { type: 'code', code: ws.code });
+  });
+  ws.on('close', () => pending.delete(ws.code));
+});
 setInterval(() => wss.clients.forEach((ws) => ws.ping()), 30_000); // keeps proxies from closing idle sockets
 
-function broadcast({ url, kind, caption = '', author = {} }) {
+function link(code, userId) {
+  const ws = pending.get(code);
+  if (!ws) return false;
+  const token = crypto.randomUUID();
+  links[token] = userId;
+  fs.writeFileSync(LINKS_FILE, JSON.stringify(links, null, 2));
+  pending.delete(code);
+  ws.userId = userId;
+  send(ws, { type: 'linked', token });
+  return true;
+}
+
+// With a guild: only apps whose owner sits in one of its voice channels.
+// Without (POST /send tests): every connected app.
+function broadcast({ url, kind, caption = '', author = {} }, guild) {
   if (!/^https?:\/\//.test(url ?? '')) throw new Error('url must be http(s)');
   if (!['image', 'video'].includes(kind)) throw new Error('kind must be image or video');
   if (author.avatar && !/^https?:\/\//.test(author.avatar)) throw new Error('avatar must be http(s)');
   const msg = JSON.stringify({
+    type: 'meme',
     url,
     kind,
     caption: String(caption).slice(0, 200),
@@ -98,7 +144,12 @@ function broadcast({ url, kind, caption = '', author = {} }) {
     delay: DELAY_MS,
   });
   let n = 0;
-  for (const ws of wss.clients) if (ws.readyState === ws.OPEN) ws.send(msg), n++;
+  for (const ws of wss.clients) {
+    if (ws.readyState !== ws.OPEN) continue;
+    if (guild && !guild.voiceStates.cache.get(ws.userId)?.channelId) continue;
+    ws.send(msg);
+    n++;
+  }
   console.log(`meme from ${author.name} -> ${n} client(s)`);
   return n;
 }
@@ -108,16 +159,20 @@ server.listen(PORT, () => console.log(`listening on :${PORT}`));
 if (process.env.DISCORD_TOKEN) {
   const command = new SlashCommandBuilder()
     .setName('meme')
-    .setDescription("Affiche un mème sur l'écran de tout le monde")
+    .setDescription("Affiche un mème sur l'écran des gens en vocal")
     .addAttachmentOption((o) => o.setName('fichier').setDescription('Image, gif ou vidéo'))
     .addStringOption((o) => o.setName('lien').setDescription('Lien TikTok, YouTube, image ou vidéo'))
     .addStringOption((o) => o.setName('legende').setDescription('Texte sous le mème').setMaxLength(200));
+  const linkCommand = new SlashCommandBuilder()
+    .setName('lier')
+    .setDescription('Relie ton app LiveMeme à ton compte Discord')
+    .addStringOption((o) => o.setName('code').setDescription("Le code affiché dans le menu de l'app").setRequired(true));
 
-  const bot = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const bot = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
   // Guild commands show up instantly, global ones can lag.
   const register = (g) =>
-    g.commands.set([command]).then(
-      () => console.log(`discord: /meme ready on "${g.name}"`),
+    g.commands.set([command, linkCommand]).then(
+      () => console.log(`discord: commands ready on "${g.name}"`),
       (e) => console.error(`discord: /meme failed on "${g.name}": ${e.message}`),
     );
   bot.once(Events.ClientReady, () => {
@@ -127,7 +182,15 @@ if (process.env.DISCORD_TOKEN) {
   bot.on(Events.GuildCreate, register);
 
   bot.on(Events.InteractionCreate, async (i) => {
-    if (!i.isChatInputCommand() || i.commandName !== 'meme') return;
+    if (!i.isChatInputCommand()) return;
+    if (i.commandName === 'lier') {
+      const ok = link(i.options.getString('code').trim(), i.user.id);
+      return i.reply({
+        content: ok ? 'App liée à ton compte. Tu verras les mèmes quand tu es en vocal.' : "Code inconnu : regarde celui affiché dans le menu de l'app.",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+    if (i.commandName !== 'meme') return;
     const file = i.options.getAttachment('fichier');
     const url = file?.url ?? i.options.getString('lien');
     if (!url) return i.reply({ content: 'Il faut un fichier ou un lien.', flags: MessageFlags.Ephemeral });
@@ -138,8 +201,8 @@ if (process.env.DISCORD_TOKEN) {
         ...(await resolveMedia(url)),
         caption: i.options.getString('legende') ?? '',
         author: { name: i.member?.displayName ?? i.user.displayName, avatar: who.displayAvatarURL({ size: 128 }) },
-      });
-      await i.editReply(n ? `Envoyé sur ${n} écran(s).` : "Envoyé, mais personne n'a l'app ouverte.");
+      }, i.guild);
+      await i.editReply(n ? `Affiché pour ${n} personne(s) en vocal.` : "Personne en vocal n'a l'app ouverte, rien d'affiché.");
     } catch (e) {
       await i.editReply(`Pas envoyé : ${e.message}`);
     }
