@@ -1,5 +1,7 @@
 const { app, BrowserWindow, Menu, Tray, clipboard, globalShortcut, ipcMain, nativeTheme, screen, shell } = require('electron');
 const fs = require('node:fs');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
 const path = require('node:path');
 
 const SERVER = process.env.LIVEMEME_SERVER || require('./config.json').server;
@@ -14,7 +16,7 @@ try {
 
 let overlay, prefs, tray;
 let link = { state: 'connecting', code: '' }; // connecting | code | linked
-let update = null; // { version, url } when a newer macOS build exists
+let update = null; // { version, url, dmg, installing } when a newer macOS build exists
 let prefsShownOnce = false;
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -35,14 +37,22 @@ app.whenReady().then(() => {
     focusable: false,
     skipTaskbar: true,
     resizable: false,
+    show: false, // shown only while a meme plays, see page-title-updated below
     ...(process.platform === 'darwin' && { type: 'panel' }),
-    webPreferences: { autoplayPolicy: 'no-user-gesture-required' },
+    // backgroundThrottling off: memes preload while the window is still hidden.
+    webPreferences: { autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false },
   });
   overlay.setIgnoreMouseEvents(true);
   overlay.setAlwaysOnTop(true, 'screen-saver');
   overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   overlay.loadFile('overlay.html');
   overlay.webContents.on('did-finish-load', applySettings);
+  // overlay.html sets its title to 'show' / 'idle' around each meme.
+  overlay.on('page-title-updated', (e, title) => {
+    e.preventDefault();
+    if (title === 'show') overlay.showInactive();
+    if (title === 'idle') overlay.hide();
+  });
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => (applySettings(), pushState()));
 
   tray = new Tray(path.join(__dirname, process.platform === 'darwin' ? 'iconTemplate.png' : 'icon.png'));
@@ -116,7 +126,7 @@ function refreshMenu() {
       { label: 'Couper le mème en cours', accelerator: SKIP_KEY, click: skip },
       { label: 'Son coupé', type: 'checkbox', checked: settings.muted, click: (i) => setSetting('muted', i.checked) },
       { label: 'Réglages…', click: openPrefs },
-      ...(update ? [{ label: `Télécharger la version ${update.version}`, click: () => shell.openExternal(update.url) }] : []),
+      ...(update ? [{ label: update.installing ? 'Mise à jour…' : `Mettre à jour (${update.version})`, enabled: !update.installing, click: installUpdate }] : []),
       { type: 'separator' },
       { label: 'Quitter', click: () => app.quit() },
     ]),
@@ -192,7 +202,7 @@ ipcMain.on('copy', (_, text) => clipboard.writeText(String(text)));
 ipcMain.on('test', () =>
   run(`play(${JSON.stringify({ kind: 'image', url: TEST_IMAGE, caption: 'Ça s’affichera ici', author: { name: 'Test' }, delay: 0 })})`),
 );
-ipcMain.on('open-update', () => update && shell.openExternal(update.url));
+ipcMain.on('open-update', installUpdate);
 
 // --- Updates -----------------------------------------------------------------
 
@@ -208,9 +218,58 @@ function checkUpdates() {
     .then((r) => {
       const version = r.tag_name?.replace(/^v/, '');
       if (!version || version.localeCompare(app.getVersion(), undefined, { numeric: true }) <= 0) return;
-      update = { version, url: r.html_url };
+      const dmg = r.assets?.find((a) => a.name.endsWith(`mac-${process.arch}.dmg`))?.browser_download_url;
+      update = { version, url: r.html_url, dmg };
       refreshMenu();
       pushState();
     })
     .catch(() => {});
+}
+
+// macOS: download the new .dmg, then a detached shell waits for us to quit,
+// swaps the .app in place and reopens it. Downloaded by the app (not a browser),
+// so no quarantine flag and no Gatekeeper prompt. Falls back to the release page
+// when the bundle can't be replaced (translocated or read-only location).
+async function installUpdate() {
+  if (!update || update.installing) return;
+  const bundle = path.resolve(app.getPath('exe'), '../../..');
+  const writable = (() => {
+    try {
+      fs.accessSync(path.dirname(bundle), fs.constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  if (!update.dmg || !bundle.endsWith('.app') || bundle.includes('/AppTranslocation/') || !writable) {
+    return shell.openExternal(update.url);
+  }
+  update.installing = true;
+  refreshMenu();
+  pushState();
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'livememe-update-'));
+    const dmg = path.join(dir, 'update.dmg');
+    const res = await fetch(update.dmg);
+    if (!res.ok) throw new Error(`download ${res.status}`);
+    fs.writeFileSync(dmg, Buffer.from(await res.arrayBuffer()));
+    // $1 pid, $2 temp dir, $3 dmg, $4 bundle. The old app is only removed once the new one is copied.
+    const script = `
+      while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+      if hdiutil attach -nobrowse -readonly -mountpoint "$2/mnt" "$3" >/dev/null; then
+        app=$(ls -d "$2"/mnt/*.app | head -1)
+        ditto "$app" "$4.new" && rm -rf "$4" && mv "$4.new" "$4"
+        hdiutil detach "$2/mnt" -quiet
+      fi
+      open "$4"
+      rm -rf "$2"`;
+    spawn('/bin/sh', ['-c', script, 'sh', String(process.pid), dir, dmg, bundle], { detached: true, stdio: 'ignore' }).unref();
+    app.quit();
+  } catch (e) {
+    console.error('update failed:', e.message);
+    update.installing = false;
+    refreshMenu();
+    pushState();
+    shell.openExternal(update.url);
+  }
 }

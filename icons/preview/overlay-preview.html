@@ -1,0 +1,182 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https: http: data:; media-src https: http:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+<style>
+  :root {
+    --navy:#1f2340; --mint:#8fe3cf; --orange:#ff5a36; --white:#ffffff;
+    --xs:4px; --sm:8px; --md:12px; --lg:16px; --xl:24px;
+    --control:12px; --panel:20px; --pill:999px;
+    --raised:inset 0 2px 1px #ffffff45, inset 0 -2px 2px #14173024, 0 3px 8px #00000055;
+    --zone:60vw;
+  }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  body { display: grid; padding: 32px; box-sizing: border-box; font-family:ui-rounded, "SF Pro Rounded", system-ui, "Segoe UI Variable", "Segoe UI", sans-serif; }
+  body[data-pos='center'] { place-items: center; }
+  body[data-pos='tl'] { place-items: start start; }
+  body[data-pos='tr'] { place-items: start end; }
+  body[data-pos='bl'] { place-items: end start; }
+  body[data-pos='br'] { place-items: end end; }
+
+  #card {
+    position: relative; display: flex; flex-direction: column; align-items: center;
+    opacity: 0; transform: scale(.9); transition: opacity .2s, transform .2s cubic-bezier(.2, .9, .3, 1.3);
+  }
+  #card.show { opacity: 1; transform: scale(1); }
+  #media > * { display: block; max-width: 60vw; max-height: 60vh; border-radius:var(--panel); box-shadow:0 4px 16px #00000055; }
+  body:not([data-pos='center']) #media > * { max-width: 32vw; max-height: 36vh; }
+
+  body:not([data-pos='center']) { --zone:32vw }
+  #who, #caption { background:var(--navy); color:var(--white); box-shadow:var(--raised); box-sizing:border-box }
+  #who {
+    order:-1; z-index:1; align-self:flex-start; margin:0 0 -12px -12px;
+    display:flex; align-items:center; gap:var(--sm); max-width:var(--zone);
+    padding:var(--xs) var(--lg) var(--xs) var(--xs); border-radius:var(--pill);
+    font-size:16px; font-weight:800; color:var(--mint);
+  }
+  #name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+  #avatar { width:32px; height:32px; flex:none; border-radius:50%; object-fit:cover; background:var(--orange); border:2px solid var(--orange) }
+  #avatar[src=""] { width:10px; height:10px; margin-left:var(--sm) }
+  #caption {
+    margin-top:var(--sm); max-width:var(--zone); padding:var(--sm) var(--lg);
+    border-radius:var(--panel); text-align:center; text-wrap:balance; overflow-wrap:anywhere;
+    font-size:clamp(18px, 2vw, 30px); line-height:1.2; font-weight:800;
+  }
+  body:not([data-pos='center']) #caption { font-size:clamp(16px, 1.4vw, 22px); border-radius:var(--control) }
+  #caption:empty { display:none }
+  @media (prefers-reduced-motion:reduce) { #card { transition:none } }
+</style>
+</head>
+<body>
+<div id="card">
+  <div id="media"></div>
+  <div id="who"><img id="avatar" alt="" /><span id="name"></span></div>
+  <div id="caption"></div>
+</div>
+<script>
+  document.body.dataset.pos = 'center';
+  let volume = 0.7;
+
+  // Called by main.js on load and whenever a setting changes.
+  function configure(c) {
+    document.body.dataset.pos = c.position;
+    volume = c.volume;
+    const playing = document.querySelector('#media video');
+    if (playing) playing.volume = volume;
+  }
+
+  const IMAGE_MS = 6000;
+  const VIDEO_MAX_MS = 5 * 60_000; // same cap as the server's downloads; also covers direct links and stalled videos
+  const $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const queue = [];
+  let busy = false;
+  let skipCurrent = () => {};
+  let generation = 0; // bumped by clearAll() so memes still in their sync delay are dropped too
+
+  // Ctrl+Shift+X (local) and /stop (everyone): end the current meme, the queue goes on.
+  function skip() {
+    skipCurrent();
+  }
+
+  // /clearqueue: end the current meme and drop everything waiting.
+  function clearAll() {
+    generation++;
+    queue.length = 0;
+    skip();
+  }
+
+  // Called by main.js for each meme from the server. Media starts loading now,
+  // display waits `delay` so every screen shows it at the same moment.
+  function play(m) {
+    const el = document.createElement(m.kind === 'video' ? 'video' : 'img');
+    el.onerror = () => (el.failed = true);
+    if (m.kind === 'video') el.preload = 'auto';
+    el.src = m.url;
+    const g = generation;
+    setTimeout(() => {
+      if (g !== generation) return;
+      queue.push({ m, el });
+      if (!busy) next();
+    }, m.delay);
+  }
+
+  async function next() {
+    const item = queue.shift();
+    if (!item) return (busy = false);
+    busy = true;
+    const { m, el } = item;
+    if (!el.failed) {
+      // Scale to fill the zone, low-res memes included (CSS max-* only shrinks).
+      const w = el.naturalWidth || el.videoWidth;
+      const h = el.naturalHeight || el.videoHeight;
+      const zone = document.body.dataset.pos === 'center' ? [0.6, 0.6] : [0.32, 0.36];
+      el.style.width = w ? `${w * Math.min((innerWidth * zone[0]) / w, (innerHeight * zone[1]) / h)}px` : '';
+      $('media').replaceChildren(el);
+      $('avatar').src = m.author.avatar || '';
+      $('name').textContent = m.author.name;
+      $('caption').textContent = m.caption;
+      $('card').classList.add('show');
+      const skipped = new Promise((r) => (skipCurrent = r));
+      if (m.kind === 'video') {
+        el.volume = volume;
+        el.play().catch(() => {});
+        await Promise.race([new Promise((r) => (el.onended = el.onerror = r)), sleep(VIDEO_MAX_MS), skipped]);
+        el.pause();
+      } else {
+        await Promise.race([sleep(IMAGE_MS), skipped]);
+      }
+      skipCurrent = () => {};
+      $('card').classList.remove('show');
+      await sleep(250);
+      $('media').replaceChildren();
+    }
+    next();
+  }
+</script>
+<style>
+html {background:#74bebc}
+canvas {position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated}
+#card {transition:none;z-index:1}
+</style>
+<canvas width="500" height="270"></canvas>
+<script>
+const ctx=document.querySelector('canvas').getContext('2d');
+let seed=432;
+const rand=()=> (seed=seed*16807%2147483647)/2147483647;
+for(let i=0;i<60;i++){
+  ctx.fillStyle='#ffffff88';
+  ctx.fillRect(rand()*500,rand()*100,rand()*52,rand()*5);
+}
+for(let j=0;j<4;j++){
+  ctx.fillStyle=['#599998','#397d78','#245656','#12383f'][j];
+  let h=0;
+  for(let x=0;x<500;x++){
+    h=h*.97+rand()*7-3.5;
+    let y=Math.round(85+j*43+h+30*Math.sin(x/47+j));
+    ctx.fillRect(x,y,1,270);
+    if(rand()<.15)for(let k=0;k<12;k++)ctx.fillRect(x-k,y+k*3-32,2*k+1,6);
+  }
+}
+for(let x=0;x<500;x+=4){
+  ctx.fillStyle=rand()<.4?'#528448':'#7aaf59';
+  ctx.fillRect(x,245-rand()*6,4,30);
+  ctx.fillStyle='#352634';
+  ctx.fillRect(x,253+rand()*4,4,20);
+}
+ctx.font='bold 8px monospace';ctx.fillStyle='#172437';ctx.fillRect(6,6,104,26);
+ctx.fillStyle='#ffffff';ctx.fillText('PV   86 / 100',12,17);
+ctx.fillStyle='#ff5a36';ctx.fillRect(12,21,80,5);
+const photo=new Image();
+photo.onload=()=>{
+  $('media').append(photo); photo.style.cssText='width:60vw';
+  $('avatar').src='../concept-4.png';
+  $('name').textContent='Malo';
+  $('caption').textContent='Moi quand j’entends « une dernière partie »';
+  $('card').classList.add('show');
+};
+photo.src='sample.png';
+</script>
+</body>
+</html>
