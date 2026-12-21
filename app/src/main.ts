@@ -1,30 +1,63 @@
-const { app, BrowserWindow, Menu, Tray, clipboard, globalShortcut, ipcMain, nativeTheme, screen, shell } = require('electron');
-const fs = require('node:fs');
-const os = require('node:os');
-const { spawn } = require('node:child_process');
-const path = require('node:path');
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  screen,
+  shell,
+  Tray,
+  type MenuItemConstructorOptions,
+} from 'electron';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const SERVER = process.env.LIVEMEME_SERVER || require('./config.json').server;
+const ROOT = path.join(__dirname, '..'); // compiled to out/, pages and images sit one level up
+const SERVER: string =
+  process.env.LIVEMEME_SERVER || JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8')).server;
 const REPO = 'nbardavid/livememe'; // GitHub releases = updates
 const SKIP_KEY = 'Control+Shift+X';
+const PREFS_WIDTH = 380;
+
+interface Settings {
+  position: Position;
+  volume: number;
+  muted: boolean;
+  displayId: number | null;
+  token?: string;
+  loginDefaultApplied?: boolean;
+}
 
 const settingsFile = path.join(app.getPath('userData'), 'settings.json');
-let settings = { position: 'center', volume: 0.7, muted: false, displayId: null };
+const settings: Settings = { position: 'center', volume: 0.7, muted: false, displayId: null };
 try {
-  settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')) };
+  Object.assign(settings, JSON.parse(fs.readFileSync(settingsFile, 'utf8')));
 } catch {}
 
-let overlay, prefs, tray;
-let link = { state: 'connecting', code: '' }; // connecting | code | linked
-let update = null; // { version, url, dmg, installing } when a newer macOS build exists
+let overlay: BrowserWindow;
+let prefs: BrowserWindow;
+let tray: Tray;
+let link: LinkState = { state: 'connecting', code: '' };
+let update: UpdateInfo | null = null; // set when a newer macOS build exists
+let prefsReady = false;
+let prefsWanted = false; // asked to open before the hidden window finished loading
 let prefsShownOnce = false;
 let showing = false; // a meme is on screen
+let quitting = false;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', openPrefs);
 app.dock?.hide();
 nativeTheme.themeSource = 'dark'; // dark title bar on the settings window
 app.on('window-all-closed', () => {}); // live in the tray
+app.on('before-quit', () => {
+  quitting = true;
+  flushSettings();
+});
 app.on('will-quit', () => globalShortcut.unregisterAll());
 
 app.whenReady().then(() => {
@@ -33,8 +66,9 @@ app.whenReady().then(() => {
     app.setLoginItemSettings({ openAtLogin: true });
     saveSettings({ loginDefaultApplied: true });
   }
-  // Transparent, click-through window over a whole screen, always there:
-  // showing a meme is just DOM, no window to open.
+
+  // Transparent, click-through window over a whole screen. It exists all the time but is
+  // only shown while a meme plays, so idle costs nothing and showing one is instant.
   overlay = new BrowserWindow({
     ...screen.getPrimaryDisplay().workArea,
     transparent: true,
@@ -43,7 +77,7 @@ app.whenReady().then(() => {
     focusable: false,
     skipTaskbar: true,
     resizable: false,
-    show: false, // shown only while a meme plays, see page-title-updated below
+    show: false,
     ...(process.platform === 'darwin' && { type: 'panel' }),
     // backgroundThrottling off: memes preload while the window is still hidden.
     webPreferences: { autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false },
@@ -51,18 +85,24 @@ app.whenReady().then(() => {
   overlay.setIgnoreMouseEvents(true);
   overlay.setAlwaysOnTop(true, 'screen-saver');
   overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  overlay.loadFile('overlay.html');
+  overlay.loadFile(path.join(ROOT, 'overlay.html'));
   overlay.webContents.on('did-finish-load', applySettings);
-  // overlay.html sets its title to 'show' / 'idle' around each meme.
   overlay.on('page-title-updated', (e, title) => {
     e.preventDefault();
     showing = title === 'show';
     if (showing) overlay.showInactive();
     else overlay.hide();
   });
-  for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => (applySettings(), pushState()));
+  for (const ev of ['display-added', 'display-removed', 'display-metrics-changed'] as const) {
+    screen.on(ev as 'display-added', () => {
+      applySettings();
+      pushState();
+    });
+  }
 
-  tray = new Tray(path.join(__dirname, process.platform === 'darwin' ? 'iconTemplate.png' : 'icon.png'));
+  createPrefs();
+
+  tray = new Tray(path.join(ROOT, process.platform === 'darwin' ? 'iconTemplate.png' : 'icon.png'));
   tray.setToolTip('LiveMeme');
   refreshMenu();
   connect();
@@ -71,15 +111,25 @@ app.whenReady().then(() => {
   setInterval(checkUpdates, 6 * 3600_000);
 });
 
-const run = (js) => overlay.webContents.executeJavaScript(js);
+const run = (js: string) => overlay.webContents.executeJavaScript(js);
 const skip = () => run('skip()');
+
+// --- Server connection ---------------------------------------------------------
+
+type ServerMessage =
+  | ({ type: 'meme' } & Meme)
+  | { type: 'stop' }
+  | { type: 'clear' }
+  | { type: 'code'; code: string }
+  | { type: 'linked'; token?: string };
 
 function connect() {
   const ws = new WebSocket(SERVER);
   ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: settings.token }));
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
-    if (msg.type === 'meme') run(`play(${e.data})`); // server JSON is a valid JS literal
+    const data = String(e.data);
+    const msg = JSON.parse(data) as ServerMessage;
+    if (msg.type === 'meme') run(`play(${data})`); // server JSON is a valid JS literal
     if (msg.type === 'stop') skip();
     if (msg.type === 'clear') run('clearAll()');
     if (msg.type === 'code') {
@@ -87,7 +137,10 @@ function connect() {
       if (!prefsShownOnce) openPrefs(); // first launch: show how to link
     }
     if (msg.type === 'linked') {
-      if (msg.token) saveSettings({ token: msg.token });
+      if (msg.token) {
+        saveSettings({ token: msg.token });
+        flushSettings(); // the token must survive an immediate quit
+      }
       setLink({ state: 'linked', code: '' });
     }
   };
@@ -98,14 +151,24 @@ function connect() {
   // ponytail: no client-side heartbeat, a half-open socket stays "connected" until the OS notices; add one if it bites.
 }
 
-function setLink(next) {
+function setLink(next: LinkState) {
   link = next;
   refreshMenu();
   pushState();
 }
 
-function saveSettings(patch) {
+// --- Settings ------------------------------------------------------------------
+
+// Writes are debounced: dragging the volume slider would otherwise hit the disk on every step.
+let saveTimer: NodeJS.Timeout | undefined;
+function saveSettings(patch: Partial<Settings>) {
   Object.assign(settings, patch);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSettings, 300);
+}
+
+function flushSettings() {
+  clearTimeout(saveTimer);
   fs.writeFileSync(settingsFile, JSON.stringify(settings));
 }
 
@@ -115,59 +178,93 @@ function currentDisplay() {
 
 function applySettings() {
   overlay.setBounds(currentDisplay().workArea);
-  run(`configure(${JSON.stringify({ position: settings.position, volume: settings.muted ? 0 : settings.volume })})`);
+  const config: OverlayConfig = { position: settings.position, volume: settings.muted ? 0 : settings.volume };
+  run(`configure(${JSON.stringify(config)})`);
 }
 
-const STATUS = {
+const POSITIONS: Position[] = ['center', 'tl', 'tr', 'bl', 'br'];
+
+function setSetting(key: SettingKey, value: unknown) {
+  if (key === 'openAtLogin') app.setLoginItemSettings({ openAtLogin: !!value });
+  else if (key === 'position' && POSITIONS.includes(value as Position)) saveSettings({ position: value as Position });
+  else if (key === 'displayId') saveSettings({ displayId: Number(value) });
+  else if (key === 'volume') saveSettings({ volume: Math.min(1, Math.max(0, Number(value))) });
+  else if (key === 'muted') saveSettings({ muted: !!value });
+  else return;
+  applySettings();
+  // The slider already shows its own value: echoing every drag step back would only cost renders.
+  if (key === 'volume') return;
+  refreshMenu();
+  pushState();
+}
+
+// --- Tray menu -----------------------------------------------------------------
+
+const STATUS: Record<LinkState['state'], string> = {
   connecting: 'Connexion au serveur…',
   code: 'Pas encore relié à Discord',
   linked: 'Connecté, mèmes affichés en vocal',
 };
 
 function refreshMenu() {
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: STATUS[link.state], enabled: false },
-      ...(link.state === 'code' ? [{ label: 'Relier à Discord…', click: openPrefs }] : []),
-      { type: 'separator' },
-      { label: 'Couper le mème en cours', accelerator: SKIP_KEY, click: skip },
-      { label: 'Son coupé', type: 'checkbox', checked: settings.muted, click: (i) => setSetting('muted', i.checked) },
-      { label: 'Réglages…', click: openPrefs },
-      ...(update ? [{ label: update.installing ? 'Mise à jour…' : `Mettre à jour (${update.version})`, enabled: !update.installing, click: () => installUpdate() }] : []),
-      { type: 'separator' },
-      { label: 'Quitter', click: () => app.quit() },
-    ]),
-  );
+  const items: MenuItemConstructorOptions[] = [
+    { label: STATUS[link.state], enabled: false },
+    ...(link.state === 'code' ? [{ label: 'Relier à Discord…', click: openPrefs }] : []),
+    { type: 'separator' },
+    { label: 'Couper le mème en cours', accelerator: SKIP_KEY, click: skip },
+    { label: 'Son coupé', type: 'checkbox', checked: settings.muted, click: (i) => setSetting('muted', i.checked) },
+    { label: 'Réglages…', click: openPrefs },
+    ...(update
+      ? [{ label: update.installing ? 'Mise à jour…' : `Mettre à jour (${update.version})`, enabled: !update.installing, click: () => installUpdate() }]
+      : []),
+    { type: 'separator' },
+    { label: 'Quitter', click: () => app.quit() },
+  ];
+  tray.setContextMenu(Menu.buildFromTemplate(items));
 }
 
-// --- Settings window ---------------------------------------------------------
+// --- Settings window -------------------------------------------------------------
 
-function openPrefs() {
-  prefsShownOnce = true;
-  if (prefs) return prefs.show(), prefs.focus();
+// Created hidden at launch and never destroyed (closing only hides it), so opening it is
+// instant. Costs one idle renderer process; nothing runs in it while hidden.
+function createPrefs() {
   prefs = new BrowserWindow({
-    width: 380,
+    width: PREFS_WIDTH,
     height: 600,
     useContentSize: true,
     show: false,
     resizable: false,
     fullscreenable: false,
     title: 'LiveMeme',
-    backgroundColor: '#16161a',
+    backgroundColor: '#ffffff',
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
   prefs.setMenuBarVisibility(false);
-  prefs.loadFile('settings.html');
-  // Fit the window to its content once rendered.
+  prefs.loadFile(path.join(ROOT, 'settings.html'));
   prefs.once('ready-to-show', async () => {
-    prefs.setContentSize(380, await prefs.webContents.executeJavaScript('document.body.scrollHeight'));
-    prefs.show();
+    prefs.setContentSize(PREFS_WIDTH, await prefs.webContents.executeJavaScript('document.body.scrollHeight'));
+    prefsReady = true;
+    if (prefsWanted) openPrefs();
   });
-  prefs.on('closed', () => (prefs = null));
+  prefs.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    prefs.hide();
+  });
+}
+
+function openPrefs() {
+  prefsShownOnce = true;
+  if (!prefsReady) {
+    prefsWanted = true;
+    return;
+  }
+  prefs.show();
+  prefs.focus();
   app.focus({ steal: true });
 }
 
-function state() {
+function state(): LmState {
   return {
     link,
     settings: { position: settings.position, volume: settings.volume, muted: settings.muted, displayId: currentDisplay().id },
@@ -185,18 +282,6 @@ function pushState() {
   prefs?.webContents.send('state', state());
 }
 
-function setSetting(key, value) {
-  if (key === 'openAtLogin') app.setLoginItemSettings({ openAtLogin: !!value });
-  else if (key === 'position' && ['center', 'tl', 'tr', 'bl', 'br'].includes(value)) saveSettings({ position: value });
-  else if (key === 'displayId') saveSettings({ displayId: Number(value) });
-  else if (key === 'volume') saveSettings({ volume: Math.min(1, Math.max(0, Number(value))) });
-  else if (key === 'muted') saveSettings({ muted: !!value });
-  else return;
-  applySettings();
-  refreshMenu();
-  pushState();
-}
-
 const TEST_IMAGE =
   'data:image/svg+xml,' +
   encodeURIComponent(
@@ -204,18 +289,19 @@ const TEST_IMAGE =
   );
 
 ipcMain.handle('state', state);
-ipcMain.on('set', (_, key, value) => setSetting(key, value));
-ipcMain.on('copy', (_, text) => clipboard.writeText(String(text)));
-ipcMain.on('test', () =>
-  run(`play(${JSON.stringify({ kind: 'image', url: TEST_IMAGE, caption: 'Ça s’affichera ici', author: { name: 'Test' }, delay: 0 })})`),
-);
+ipcMain.on('set', (_, key: SettingKey, value: unknown) => setSetting(key, value));
+ipcMain.on('copy', (_, text: unknown) => clipboard.writeText(String(text)));
+ipcMain.on('test', () => {
+  const meme: Meme = { kind: 'image', url: TEST_IMAGE, caption: 'Ça s’affichera ici', author: { name: 'Test' }, delay: 0 };
+  run(`play(${JSON.stringify(meme)})`);
+});
 ipcMain.on('open-update', () => installUpdate());
 
-// --- Updates -----------------------------------------------------------------
+// --- Updates -------------------------------------------------------------------
 
 // Updates install by themselves, between two memes: the app restarts in about a second.
-function whenIdle(fn) {
-  if (showing) return setTimeout(() => whenIdle(fn), 30_000);
+function whenIdle(fn: () => void) {
+  if (showing) return void setTimeout(() => whenIdle(fn), 30_000);
   fn();
 }
 
@@ -223,24 +309,24 @@ let winUpdaterReady = false;
 function checkUpdates() {
   if (!app.isPackaged) return;
   if (process.platform === 'win32') {
-    const { autoUpdater } = require('electron-updater');
+    const { autoUpdater } = require('electron-updater') as typeof import('electron-updater');
     if (!winUpdaterReady) {
       winUpdaterReady = true;
       autoUpdater.on('update-downloaded', () => whenIdle(() => autoUpdater.quitAndInstall(true, true)));
     }
-    return autoUpdater.checkForUpdates().catch(() => {});
+    return void autoUpdater.checkForUpdates().catch(() => {});
   }
   // macOS: unsigned, so no Squirrel; installUpdate() swaps the .app itself.
   fetch(`https://api.github.com/repos/${REPO}/releases/latest`)
     .then((r) => r.json())
-    .then((r) => {
+    .then((r: { tag_name?: string; html_url: string; assets?: { name: string; browser_download_url: string }[] }) => {
       const version = r.tag_name?.replace(/^v/, '');
       if (!version || version.localeCompare(app.getVersion(), undefined, { numeric: true }) <= 0) return;
       const dmg = r.assets?.find((a) => a.name.endsWith(`mac-${process.arch}.dmg`))?.browser_download_url;
       update = { version, url: r.html_url, dmg };
       refreshMenu();
       pushState();
-      whenIdle(() => installUpdate({ auto: true }));
+      whenIdle(() => void installUpdate({ auto: true }));
     })
     .catch(() => {});
 }
@@ -252,17 +338,16 @@ function checkUpdates() {
 async function installUpdate({ auto = false } = {}) {
   if (!update || update.installing) return;
   const bundle = path.resolve(app.getPath('exe'), '../../..');
-  const writable = (() => {
-    try {
-      fs.accessSync(path.dirname(bundle), fs.constants.W_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  })();
+  let writable = true;
+  try {
+    fs.accessSync(path.dirname(bundle), fs.constants.W_OK);
+  } catch {
+    writable = false;
+  }
   if (!update.dmg || !bundle.endsWith('.app') || bundle.includes('/AppTranslocation/') || !writable) {
     // Can't swap in place: leave the menu/settings button, open the page only on a click.
-    return auto ? undefined : shell.openExternal(update.url);
+    if (!auto) shell.openExternal(update.url);
+    return;
   }
   update.installing = true;
   refreshMenu();
@@ -286,7 +371,7 @@ async function installUpdate({ auto = false } = {}) {
     spawn('/bin/sh', ['-c', script, 'sh', String(process.pid), dir, dmg, bundle], { detached: true, stdio: 'ignore' }).unref();
     app.quit();
   } catch (e) {
-    console.error('update failed:', e.message);
+    console.error('update failed:', (e as Error).message);
     update.installing = false;
     refreshMenu();
     pushState();

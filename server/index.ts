@@ -1,0 +1,296 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import readline from 'node:readline';
+import { Client, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder, type Guild } from 'discord.js';
+import { WebSocketServer, type WebSocket } from 'ws';
+
+const PORT = Number(process.env.PORT || 3210);
+const HOST = process.env.HOST; // 127.0.0.1 in production, behind the tunnel
+const DATA_DIR = process.env.DATA_DIR || import.meta.dirname; // links.json + downloaded videos
+const PUBLIC_URL = process.env.PUBLIC_URL || `http://localhost:${PORT}`; // how clients reach /media
+const SEND_KEY = process.env.SEND_KEY; // protects POST /send (tests, future web UI)
+const PYTHON = process.env.YTDLP_PYTHON || 'python3'; // must be able to import yt_dlp, see ytdl.py
+const DELAY_MS = 2000; // every client preloads during this delay, then all play together
+const MEDIA_DIR = path.join(DATA_DIR, 'media');
+const LINKS_FILE = path.join(DATA_DIR, 'links.json');
+
+type Kind = 'image' | 'video';
+interface Author {
+  name?: string;
+  avatar?: string;
+}
+interface MemeInput {
+  url: string;
+  kind: Kind;
+  caption?: string;
+  author?: Author;
+}
+interface Peer extends WebSocket {
+  userId?: string;
+  code?: string;
+}
+
+fs.rmSync(MEDIA_DIR, { recursive: true, force: true });
+fs.mkdirSync(MEDIA_DIR, { recursive: true });
+
+// --- HTTP: /media for downloaded videos, POST /send for tests ----------------------
+
+const server = http.createServer((req, res) => {
+  const { pathname } = new URL(req.url ?? '/', 'http://x');
+  if (req.method === 'GET' && pathname.startsWith('/media/')) return serveMedia(path.basename(pathname), req, res);
+  if (req.method !== 'POST' || pathname !== '/send') return res.end('livememe\n');
+  if (!SEND_KEY || req.headers.authorization !== SEND_KEY) return res.writeHead(401).end('unauthorized\n');
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', async () => {
+    try {
+      const meme = JSON.parse(body);
+      res.end(`sent to ${broadcast({ ...meme, ...(await resolveMedia(meme.url, meme.kind)) })}\n`);
+    } catch (e) {
+      res.writeHead(400).end(`${(e as Error).message}\n`);
+    }
+  });
+});
+
+// Range support: Chromium needs it to start videos whose index sits at the end of the file.
+function serveMedia(name: string, req: http.IncomingMessage, res: http.ServerResponse) {
+  const file = path.join(MEDIA_DIR, name);
+  let size: number;
+  try {
+    size = fs.statSync(file).size;
+  } catch {
+    return res.writeHead(404).end();
+  }
+  const headers = { 'content-type': name.endsWith('.webm') ? 'video/webm' : 'video/mp4', 'accept-ranges': 'bytes' };
+  const [, s, e] = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '') ?? [];
+  if (s === undefined) {
+    res.writeHead(200, { ...headers, 'content-length': size });
+    return fs.createReadStream(file).pipe(res);
+  }
+  const start = +s;
+  const end = e ? Math.min(+e, size - 1) : size - 1;
+  if (start >= size) return res.writeHead(416, { 'content-range': `bytes */${size}` }).end();
+  res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
+  fs.createReadStream(file, { start, end }).pipe(res);
+}
+
+// --- Media: direct links as-is, video sites through yt-dlp ---------------------------
+
+// Pages, not files: skip the HEAD probe and go straight to yt-dlp.
+const VIDEO_SITES = /(^|\.)(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|x\.com|twitter\.com|twitch\.tv|reddit\.com|streamable\.com)$/;
+
+async function resolveMedia(url: string, kind?: Kind): Promise<{ url: string; kind: Kind }> {
+  if (!/^https?:\/\//.test(url ?? '')) throw new Error('lien invalide');
+  if (kind) return { url, kind }; // Discord attachments already say what they are
+  if (!VIDEO_SITES.test(new URL(url).hostname)) {
+    const head = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5000) }).catch(() => null);
+    const type = head?.ok ? (head.headers.get('content-type') ?? '') : '';
+    if (type.startsWith('image/')) return { url, kind: 'image' };
+    if (type.startsWith('video/')) return { url, kind: 'video' };
+  }
+  const id = crypto.randomUUID();
+  try {
+    await ytdl(url, path.join(MEDIA_DIR, `${id}.%(ext)s`));
+  } catch (e) {
+    console.error(`yt-dlp failed for ${url}: ${(e as Error).message}`);
+    throw new Error('impossible de récupérer cette vidéo');
+  }
+  const file = fs.readdirSync(MEDIA_DIR).find((f) => f.startsWith(id) && !f.endsWith('.part'));
+  if (!file) throw new Error('vidéo trop longue (5 min max) ou trop lourde');
+  setTimeout(() => fs.rmSync(path.join(MEDIA_DIR, file), { force: true }), 3600_000);
+  return { url: `${PUBLIC_URL}/media/${file}`, kind: 'video' };
+}
+
+// One long-lived Python process with yt-dlp already imported (ytdl.py), restarted if it dies.
+let helper: ChildProcessWithoutNullStreams;
+const waiting = new Map<string, (error?: string) => void>();
+
+function startHelper() {
+  helper = spawn(PYTHON, [path.join(import.meta.dirname, 'ytdl.py')]);
+  helper.stderr.pipe(process.stderr);
+  readline.createInterface({ input: helper.stdout }).on('line', (line) => {
+    const { id, error } = JSON.parse(line) as { id: string; error?: string };
+    waiting.get(id)?.(error);
+  });
+  helper.on('exit', (code) => {
+    console.error(`ytdl helper exited (${code}), restarting`);
+    for (const done of waiting.values()) done('helper exited');
+    setTimeout(startHelper, 1000);
+  });
+}
+startHelper();
+
+function ytdl(url: string, out: string): Promise<void> {
+  const id = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => done('timeout'), 90_000);
+    function done(error?: string) {
+      clearTimeout(timer);
+      waiting.delete(id);
+      if (error) reject(new Error(error));
+      else resolve();
+    }
+    waiting.set(id, done);
+    helper.stdin.write(`${JSON.stringify({ id, url, out })}\n`);
+  });
+}
+
+// --- App connections -----------------------------------------------------------
+
+// Each app is linked once to a Discord account: it shows a code, the person
+// types /lier <code>, the app gets a token it sends back on every connection.
+const links: Record<string, string> = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8')); // token -> Discord user id
+  } catch {
+    return {};
+  }
+})();
+const pending = new Map<string, Peer>(); // code -> app waiting for /lier
+const send = (ws: Peer, msg: object) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
+
+const wss = new WebSocketServer({ server });
+wss.on('connection', (ws: Peer) => {
+  ws.on('message', (raw) => {
+    let msg: { type?: string; token?: string };
+    try {
+      msg = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+    if (msg.type !== 'hello') return;
+    ws.userId = msg.token ? links[msg.token] : undefined;
+    console.log(`client connected (${ws.userId ? `user ${ws.userId}` : 'not linked'}, ${wss.clients.size} total)`);
+    if (ws.userId) return send(ws, { type: 'linked' });
+    do ws.code = String(crypto.randomInt(100000, 1000000));
+    while (pending.has(ws.code));
+    pending.set(ws.code, ws);
+    send(ws, { type: 'code', code: ws.code });
+  });
+  ws.on('close', () => ws.code && pending.delete(ws.code));
+});
+setInterval(() => wss.clients.forEach((ws) => ws.ping()), 30_000); // keeps proxies from closing idle sockets
+
+function link(code: string, userId: string) {
+  const ws = pending.get(code);
+  if (!ws) return false;
+  const token = crypto.randomUUID();
+  links[token] = userId;
+  fs.writeFileSync(LINKS_FILE, JSON.stringify(links, null, 2));
+  pending.delete(code);
+  ws.userId = userId;
+  send(ws, { type: 'linked', token });
+  return true;
+}
+
+// With a guild: only apps whose owner sits in one of its voice channels.
+// Without (POST /send tests): every connected app.
+function broadcast({ url, kind, caption = '', author = {} }: MemeInput, guild?: Guild | null) {
+  if (!/^https?:\/\//.test(url ?? '')) throw new Error('url must be http(s)');
+  if (kind !== 'image' && kind !== 'video') throw new Error('kind must be image or video');
+  if (author.avatar && !/^https?:\/\//.test(author.avatar)) throw new Error('avatar must be http(s)');
+  const msg = JSON.stringify({
+    type: 'meme',
+    url,
+    kind,
+    caption: String(caption).slice(0, 200),
+    author: { name: String(author.name ?? '?').slice(0, 40), avatar: author.avatar ?? '' },
+    delay: DELAY_MS,
+  });
+  const n = deliver(msg, guild);
+  console.log(`meme from ${author.name} -> ${n} client(s)`);
+  return n;
+}
+
+function deliver(msg: string, guild?: Guild | null) {
+  let n = 0;
+  for (const ws of wss.clients as Set<Peer>) {
+    if (ws.readyState !== ws.OPEN) continue;
+    if (guild && !(ws.userId && guild.voiceStates.cache.get(ws.userId)?.channelId)) continue;
+    ws.send(msg);
+    n++;
+  }
+  return n;
+}
+
+server.listen(PORT, HOST, () => console.log(`listening on ${HOST ?? '*'}:${PORT}`));
+
+// --- Discord ---------------------------------------------------------------------
+
+if (process.env.DISCORD_TOKEN) {
+  const memeCommand = new SlashCommandBuilder()
+    .setName('meme')
+    .setDescription("Affiche un mème sur l'écran des gens en vocal")
+    .addAttachmentOption((o) => o.setName('fichier').setDescription('Image, gif ou vidéo'))
+    .addStringOption((o) => o.setName('lien').setDescription('Lien TikTok, YouTube, image ou vidéo'))
+    .addStringOption((o) => o.setName('legende').setDescription('Texte sous le mème').setMaxLength(200));
+  const stopCommand = new SlashCommandBuilder().setName('stop').setDescription('Coupe le mème en cours chez tout le monde');
+  const clearCommand = new SlashCommandBuilder()
+    .setName('clearqueue')
+    .setDescription("Coupe le mème en cours et vide la file d'attente chez tout le monde");
+  const linkCommand = new SlashCommandBuilder()
+    .setName('lier')
+    .setDescription('Relie ton app LiveMeme à ton compte Discord')
+    .addStringOption((o) => o.setName('code').setDescription("Le code affiché dans le menu de l'app").setRequired(true));
+
+  const bot = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
+  // Guild commands show up instantly, global ones can lag.
+  const register = (g: Guild) =>
+    g.commands.set([memeCommand, stopCommand, clearCommand, linkCommand]).then(
+      () => console.log(`discord: commands ready on "${g.name}"`),
+      (e: Error) => console.error(`discord: commands failed on "${g.name}": ${e.message}`),
+    );
+  bot.once(Events.ClientReady, (c) => {
+    console.log(`discord: logged in as ${c.user.tag}`);
+    c.guilds.cache.forEach(register);
+  });
+  bot.on(Events.GuildCreate, register);
+
+  bot.on(Events.InteractionCreate, async (i) => {
+    if (!i.isChatInputCommand()) return;
+    if (i.commandName === 'lier') {
+      const ok = link(i.options.getString('code', true).trim(), i.user.id);
+      await i.reply({
+        content: ok ? 'App liée à ton compte. Tu verras les mèmes quand tu es en vocal.' : "Code inconnu : regarde celui affiché dans le menu de l'app.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    if (i.commandName === 'stop' || i.commandName === 'clearqueue') {
+      const stop = i.commandName === 'stop';
+      const n = deliver(JSON.stringify({ type: stop ? 'stop' : 'clear' }), i.guild);
+      await i.reply({ content: `${stop ? 'Mème coupé' : 'File vidée'} pour ${n} personne(s) en vocal.`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (i.commandName !== 'meme') return;
+    const file = i.options.getAttachment('fichier');
+    const url = file?.url ?? i.options.getString('lien');
+    if (!url) {
+      await i.reply({ content: 'Il faut un fichier ou un lien.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    await i.deferReply({ flags: MessageFlags.Ephemeral }); // yt-dlp can take longer than Discord's 3s
+    const fileKind: Kind | undefined = file?.contentType?.startsWith('video/') ? 'video' : file?.contentType?.startsWith('image/') ? 'image' : undefined;
+    const member = i.inCachedGuild() ? i.member : null;
+    try {
+      const n = broadcast(
+        {
+          ...(await resolveMedia(url, fileKind)),
+          caption: i.options.getString('legende') ?? '',
+          author: { name: member?.displayName ?? i.user.displayName, avatar: (member ?? i.user).displayAvatarURL({ size: 128 }) },
+        },
+        i.guild,
+      );
+      await i.editReply(n ? `Affiché pour ${n} personne(s) en vocal.` : "Personne en vocal n'a l'app ouverte, rien d'affiché.");
+    } catch (e) {
+      await i.editReply(`Pas envoyé : ${(e as Error).message}`);
+    }
+  });
+
+  bot.login(process.env.DISCORD_TOKEN);
+} else {
+  console.log('DISCORD_TOKEN missing: bot disabled, POST /send only');
+}

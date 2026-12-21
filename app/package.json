@@ -2,20 +2,23 @@
   "name": "livememe",
   "productName": "LiveMeme",
   "version": "0.2.0",
-  "main": "main.js",
+  "main": "out/main.js",
   "scripts": {
-    "start": "electron .",
-    "dist": "electron-builder --mac --win",
-    "release": "electron-builder --mac --win --publish never && gh release create v$npm_package_version -R nbardavid/livememe --title v$npm_package_version --generate-notes dist/*.dmg dist/*.exe dist/*.blockmap dist/latest*.yml"
+    "build": "tsc",
+    "start": "tsc && electron .",
+    "dist": "tsc && electron-builder --mac --win",
+    "release": "tsc && electron-builder --mac --win --publish never && gh release create v$npm_package_version -R nbardavid/livememe --title v$npm_package_version --generate-notes dist/*.dmg dist/*.exe dist/*.blockmap dist/latest*.yml"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "electron": "^45.8.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.9.3"
   },
   "build": {
     "appId": "com.livememe.app",
     "files": [
-      "*.js",
+      "out/*.js",
       "*.html",
       "*.png",
       "config.json"

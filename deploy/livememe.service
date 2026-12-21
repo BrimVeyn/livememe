@@ -13,11 +13,12 @@ Wants=network-online.target
 Type=simple
 User=livememe
 WorkingDirectory=/srv/livememe/server
-ExecStart=/usr/local/bin/bun index.js
+ExecStart=/usr/local/bin/bun index.ts
 Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=7460
 Environment=PUBLIC_URL=https://livememe.nbardavid.dev
+# ytdl.py keeps yt-dlp loaded; YTDLP_PYTHON defaults to python3, the zipapp at /usr/local/bin/yt-dlp is imported.
 # links.json (app <-> Discord account) and media/ (videos, deleted after 1h).
 Environment=DATA_DIR=/var/lib/livememe
 StateDirectory=livememe

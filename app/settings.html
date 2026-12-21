@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'">
 <title>LiveMeme</title>
 <style>
   :root {
@@ -123,72 +123,6 @@
   </section>
   <footer><span id="version"></span><span id="update"></span></footer>
 </main>
-<script>
-  const $ = (id) => document.getElementById(id);
-
-  function showVolume() {
-    const level = Math.round($('volume').value * 100);
-    $('level').value = level + ' %';
-    $('volume').setAttribute('aria-valuetext', level + ' %');
-    $('volume').style.setProperty('--level', level + '%');
-  }
-
-  function renderLink(l) {
-    const link = $('link');
-    const key = l.state + l.code;
-    if (link.dataset.key === key) return;
-    link.dataset.key = key;
-    if (l.state === 'linked') {
-      link.innerHTML = `
-        <h2>Discord</h2>
-        <div class="ok"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>Relié à ton compte</div>
-        <p>Les mèmes s’affichent quand tu es dans un salon vocal du serveur.</p>`;
-    } else if (l.state === 'code') {
-      link.innerHTML = `
-        <h2>Discord</h2>
-        <p>Sur le serveur, tape <b>/lier</b> puis colle ce code.</p>
-        <div class="row"><span class="code"></span>
-          <button class="primary" id="copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5q0-2-2-2H5Q3 3 3 5v8q0 2 2 2"/></svg>Copier le code</button>
-        </div>`;
-      link.querySelector('.code').textContent = l.code;
-      $('copy').onclick = () => {
-        lm.copy(l.code);
-        $('copy').textContent = 'Copié !';
-      };
-    } else {
-      link.innerHTML = '<h2>Discord</h2><p class="ok"><span class="dots"></span>Connexion au serveur…</p>';
-    }
-  }
-
-  function render(s) {
-    renderLink(s.link);
-    $('display').replaceChildren(...s.displays.map((d) => new Option(d.label, d.id, false, d.id === s.settings.displayId)));
-    document.querySelectorAll('.spot').forEach((b) => b.setAttribute('aria-pressed', b.dataset.pos === s.settings.position));
-    $('muted').checked = s.settings.muted;
-    $('volume').value = s.settings.volume;
-    $('volume').disabled = s.settings.muted;
-    showVolume();
-    $('login').checked = s.openAtLogin;
-    $('version').textContent = `Version ${s.version}`;
-    $('update').replaceChildren();
-    if (s.update) {
-      const b = document.createElement('button');
-      b.textContent = s.update.installing ? 'Mise à jour…' : `Mettre à jour (${s.update.version})`;
-      b.disabled = !!s.update.installing;
-      b.onclick = lm.openUpdate;
-      $('update').append(b);
-    }
-  }
-
-  $('display').onchange = (e) => lm.set('displayId', e.target.value);
-  document.querySelectorAll('.spot').forEach((b) => (b.onclick = () => lm.set('position', b.dataset.pos)));
-  $('test').onclick = lm.test;
-  $('muted').onchange = (e) => lm.set('muted', e.target.checked);
-  $('volume').oninput = (e) => { showVolume(); lm.set('volume', e.target.value); };
-  $('login').onchange = (e) => lm.set('openAtLogin', e.target.checked);
-
-  lm.state().then(render);
-  lm.onState(render);
-</script>
+<script src="out/settings.js"></script>
 </body>
 </html>
