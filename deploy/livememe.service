@@ -1,0 +1,42 @@
+# LiveMeme server: Discord bot + WebSocket relay + downloaded videos.
+# Installed as /etc/systemd/system/livememe.service, then:
+#   systemctl daemon-reload && systemctl enable --now livememe
+# Cloudflare Tunnel forwards livememe.nbardavid.dev to 127.0.0.1:7460
+# (TLS and WebSocket upgrade handled there, no Caddy block needed).
+
+[Unit]
+Description=LiveMeme server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=livememe
+WorkingDirectory=/srv/livememe/server
+ExecStart=/usr/local/bin/bun index.js
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=7460
+Environment=PUBLIC_URL=https://livememe.nbardavid.dev
+# links.json (app <-> Discord account) and media/ (videos, deleted after 1h).
+Environment=DATA_DIR=/var/lib/livememe
+StateDirectory=livememe
+# DISCORD_TOKEN, SEND_KEY. root:livememe 0640.
+EnvironmentFile=/etc/livememe/server.env
+
+Restart=always
+RestartSec=5
+# A yt-dlp + ffmpeg merge is the only heavy moment; keep it off the other apps.
+MemoryMax=512M
+CPUQuota=200%
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

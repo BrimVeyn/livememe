@@ -8,10 +8,12 @@ import { WebSocketServer } from 'ws';
 import { Client, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
 
 const PORT = process.env.PORT || 3210;
+const HOST = process.env.HOST; // 127.0.0.1 in production, behind the tunnel
+const DATA_DIR = process.env.DATA_DIR || import.meta.dirname; // links.json + downloaded videos
 const PUBLIC_URL = process.env.PUBLIC_URL || `http://localhost:${PORT}`; // how clients reach /media
 const SEND_KEY = process.env.SEND_KEY; // protects POST /send (tests, future web UI)
 const DELAY_MS = 2000; // every client preloads during this delay, then all play together
-const MEDIA_DIR = path.join(import.meta.dirname, 'media');
+const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const run = promisify(execFile);
 
 fs.rmSync(MEDIA_DIR, { recursive: true, force: true });
@@ -46,7 +48,7 @@ async function resolveMedia(url) {
   const id = crypto.randomUUID();
   try {
     await run('yt-dlp', [
-      '--no-playlist', '--max-filesize', '80M', '--match-filter', 'duration <= 300',
+      '--no-playlist', '--no-cache-dir', '--max-filesize', '80M', '--match-filter', 'duration <= 300',
       '-S', 'res:720,ext:mp4:m4a', '--merge-output-format', 'mp4',
       '-o', path.join(MEDIA_DIR, `${id}.%(ext)s`), url,
     ], { timeout: 90_000 });
@@ -84,7 +86,7 @@ function serveMedia(name, req, res) {
 
 // Each app is linked once to a Discord account: it shows a code, the person
 // types /lier <code>, the app gets a token it sends back on every connection.
-const LINKS_FILE = path.join(import.meta.dirname, 'links.json');
+const LINKS_FILE = path.join(DATA_DIR, 'links.json');
 const links = (() => {
   try {
     return JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8')); // token -> Discord user id
@@ -159,7 +161,7 @@ function deliver(msg, guild) {
   return n;
 }
 
-server.listen(PORT, () => console.log(`listening on :${PORT}`));
+server.listen(PORT, HOST, () => console.log(`listening on ${HOST ?? '*'}:${PORT}`));
 
 if (process.env.DISCORD_TOKEN) {
   const command = new SlashCommandBuilder()

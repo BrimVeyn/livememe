@@ -1,1 +1,1 @@
-{ "server": "ws://localhost:3210" }
+{ "server": "wss://livememe.nbardavid.dev" }
