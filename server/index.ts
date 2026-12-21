@@ -43,12 +43,14 @@ fs.mkdirSync(MEDIA_DIR, { recursive: true });
 const server = http.createServer((req, res) => {
   const { pathname } = new URL(req.url ?? '/', 'http://x');
   if (req.method === 'GET' && pathname.startsWith('/media/')) return serveMedia(path.basename(pathname), req, res);
-  if (req.method !== 'POST' || pathname !== '/send') return res.end('livememe\n');
+  if (req.method === 'GET' && bundle && pathname === `/bundle/${bundle.version}`) return res.end(bundle.raw);
+  if (req.method !== 'POST' || (pathname !== '/send' && pathname !== '/bundle')) return res.end('livememe\n');
   if (!SEND_KEY || req.headers.authorization !== SEND_KEY) return res.writeHead(401).end('unauthorized\n');
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', async () => {
     try {
+      if (pathname === '/bundle') return res.end(`told ${publishBundle(body)} app(s)\n`);
       const meme = JSON.parse(body);
       if (meme.pest) return res.end(`${JSON.stringify(await releasePest(String(meme.pest)))}\n`); // test /nuisible without Discord
       res.end(`sent to ${broadcast({ ...meme, ...(await resolveMedia(meme.url, meme.kind)) })}\n`);
@@ -57,6 +59,21 @@ const server = http.createServer((req, res) => {
     }
   });
 });
+
+// --- App updates: the latest signed copy of the app's code (app/ship.mjs) ------------
+
+const BUNDLE_FILE = path.join(DATA_DIR, 'bundle.json');
+const readBundle = (raw: string) => ({ raw, version: String((JSON.parse(raw) as { version: unknown }).version) });
+let bundle = fs.existsSync(BUNDLE_FILE) ? readBundle(fs.readFileSync(BUNDLE_FILE, 'utf8')) : null;
+
+function publishBundle(raw: string) {
+  const next = readBundle(raw);
+  if (!/^\d+\.\d+\.\d+$/.test(next.version)) throw new Error('bad version');
+  fs.writeFileSync(BUNDLE_FILE, raw);
+  bundle = next;
+  console.log(`app ${bundle.version} published`);
+  return deliver(JSON.stringify({ type: 'version', version: bundle.version }));
+}
 
 // Range support: Chromium needs it to start videos whose index sits at the end of the file.
 function serveMedia(name: string, req: http.IncomingMessage, res: http.ServerResponse) {
@@ -221,7 +238,7 @@ const send = (ws: Peer, msg: object) => ws.readyState === ws.OPEN && ws.send(JSO
 const wss = new WebSocketServer({ server });
 wss.on('connection', (ws: Peer) => {
   ws.on('message', (raw) => {
-    let msg: { type?: string; token?: string; pest?: boolean; id?: string; how?: string };
+    let msg: { type?: string; token?: string; pest?: boolean; version?: string; id?: string; how?: string };
     try {
       msg = JSON.parse(String(raw));
     } catch {
@@ -235,7 +252,8 @@ wss.on('connection', (ws: Peer) => {
     if (msg.type !== 'hello') return;
     ws.pest = msg.pest === true;
     ws.userId = msg.token ? links[msg.token] : undefined;
-    console.log(`client connected (${ws.userId ? `user ${ws.userId}` : 'not linked'}, ${wss.clients.size} total)`);
+    console.log(`client connected (${ws.userId ? `user ${ws.userId}` : 'not linked'}, ${wss.clients.size} total, app ${String(msg.version ?? '< 0.4').slice(0, 12)})`);
+    if (bundle) send(ws, { type: 'version', version: bundle.version });
     if (ws.userId) return send(ws, { type: 'linked' });
     askForCode(ws);
   });

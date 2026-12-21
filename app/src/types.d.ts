@@ -49,6 +49,9 @@ interface OverlayConfig {
 // How a pigeon ended: clicked to death, or chased with the skip shortcut.
 type PestEnd = 'killed' | 'skipped';
 
+// Set by boot.ts when running a downloaded bundle: tells it the start went well.
+declare var bootOk: (() => void) | undefined;
+
 interface Pest {
   id: string;
 }

@@ -1,13 +1,15 @@
 {
   "name": "livememe",
   "productName": "LiveMeme",
-  "version": "0.3.0",
-  "main": "out/main.js",
+  "version": "0.4.0",
+  "shell": "0.4.0",
+  "main": "out/boot.js",
   "scripts": {
     "build": "tsc",
     "start": "tsc && electron .",
     "dist": "tsc && electron-builder --mac --win",
-    "release": "tsc && electron-builder --mac --win --publish never && gh release create v$npm_package_version -R nbardavid/livememe --title v$npm_package_version --generate-notes dist/*.dmg dist/*.exe dist/*.blockmap dist/latest*.yml"
+    "release": "tsc && electron-builder --mac --win --publish never && gh release create v$npm_package_version -R nbardavid/livememe --title v$npm_package_version --generate-notes dist/*.dmg dist/*.exe dist/*.blockmap dist/latest*.yml",
+    "ship": "tsc && node ship.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

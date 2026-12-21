@@ -5,3 +5,4 @@ media/
 links.json
 out/
 __pycache__/
+.release-key.pem

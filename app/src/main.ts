@@ -13,13 +13,16 @@ import {
 } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { cleanBundles, fetchBundle, newer } from './update';
 
 const ROOT = path.join(__dirname, '..'); // compiled to out/, pages and images sit one level up
 const SERVER: string =
   process.env.LIVEMEME_SERVER || JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8')).server;
-const REPO = 'nbardavid/livememe'; // GitHub releases = updates
+const VERSION: string = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version; // of our code; app.getVersion() is the installed shell's
+const REPO = 'nbardavid/livememe'; // GitHub releases = full installers
 const SKIP_KEY = 'Control+Shift+X';
 const PREFS_WIDTH = 380;
 
@@ -91,7 +94,11 @@ app.whenReady().then(() => {
   overlay.setAlwaysOnTop(true, 'screen-saver');
   overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   overlay.loadFile(path.join(ROOT, 'overlay.html'));
-  overlay.webContents.on('did-finish-load', applySettings);
+  overlay.webContents.on('did-finish-load', () => {
+    applySettings();
+    globalThis.bootOk?.();
+    cleanBundles(VERSION);
+  });
   overlay.on('page-title-updated', (e, title) => {
     e.preventDefault();
     showing = title === 'show';
@@ -130,12 +137,13 @@ type ServerMessage =
   | { type: 'stop' }
   | { type: 'clear' }
   | { type: 'code'; code: string }
-  | { type: 'linked'; token?: string };
+  | { type: 'linked'; token?: string }
+  | { type: 'version'; version: string };
 
 let ws: WebSocket;
 function connect() {
   ws = new WebSocket(SERVER);
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: settings.token, pest: true }));
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: settings.token, pest: true, version: VERSION }));
   ws.onmessage = (e) => {
     const data = String(e.data);
     const msg = JSON.parse(data) as ServerMessage;
@@ -143,6 +151,7 @@ function connect() {
     if (msg.type === 'pest') run(`pest(${data})`);
     if (msg.type === 'pest-end') run('pestEnd()');
     if (msg.type === 'stop') run('skip()');
+    if (msg.type === 'version') void updateCode(msg.version);
     if (msg.type === 'clear') run('clearAll()');
     if (msg.type === 'code') {
       setLink({ state: 'code', code: msg.code });
@@ -285,7 +294,7 @@ function state(): LmState {
       label: (d.label || `Écran ${i + 1}`).replace('Built-in Retina Display', 'Écran intégré'),
     })),
     openAtLogin: app.getLoginItemSettings().openAtLogin,
-    version: app.getVersion(),
+    version: VERSION,
     update,
   };
 }
@@ -316,17 +325,36 @@ ipcMain.on('pest-done', (_, id: string, how: PestEnd) => {
 
 // --- Updates -------------------------------------------------------------------
 
-// Updates install by themselves, between two memes: the app restarts in about a second.
+// Never under the user's nose: not during a meme, not while the settings are open.
 function whenIdle(fn: () => void) {
-  if (showing) return void setTimeout(() => whenIdle(fn), 30_000);
+  if (showing || prefs.isVisible()) return void setTimeout(() => whenIdle(fn), 5_000);
   fn();
 }
+
+// The usual path: only our code, announced by the server on connection and at each `npm run ship`.
+let fetching = '';
+async function updateCode(version: string) {
+  if (!app.isPackaged || fetching === version || !newer(version, VERSION)) return;
+  fetching = version;
+  try {
+    if (!(await fetchBundle(SERVER.replace(/^ws/, 'http'), version))) return;
+    whenIdle(() => {
+      app.relaunch();
+      app.quit();
+    });
+  } catch (e) {
+    fetching = ''; // retried at the next connection
+    console.error(`update to ${version} failed:`, (e as Error).message);
+  }
+}
+
+// The rare path: a whole new app (new Electron), from the GitHub release.
 
 let winUpdaterReady = false;
 function checkUpdates() {
   if (!app.isPackaged) return;
   if (process.platform === 'win32') {
-    const { autoUpdater } = require('electron-updater') as typeof import('electron-updater');
+    const { autoUpdater } = createRequire(path.join(app.getAppPath(), 'package.json'))('electron-updater') as typeof import('electron-updater');
     if (!winUpdaterReady) {
       winUpdaterReady = true;
       autoUpdater.on('update-downloaded', () => whenIdle(() => autoUpdater.quitAndInstall(true, true)));
@@ -338,7 +366,7 @@ function checkUpdates() {
     .then((r) => r.json())
     .then((r: { tag_name?: string; html_url: string; assets?: { name: string; browser_download_url: string }[] }) => {
       const version = r.tag_name?.replace(/^v/, '');
-      if (!version || version.localeCompare(app.getVersion(), undefined, { numeric: true }) <= 0) return;
+      if (!version || !newer(version, app.getVersion())) return;
       const dmg = r.assets?.find((a) => a.name.endsWith(`mac-${process.arch}.dmg`))?.browser_download_url;
       update = { version, url: r.html_url, dmg };
       refreshMenu();

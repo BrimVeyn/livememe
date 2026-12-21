@@ -37,4 +37,5 @@ Tu ne reçois rien quand tu n'es pas dans un salon vocal du serveur.
 - `server/` : bot Discord + relais WebSocket + téléchargement des vidéos (yt-dlp gardé chargé par `ytdl.py`). TypeScript lancé tel quel par Bun en prod et Node 24 en local : `npm start`, `npm run check` pour les types. `DISCORD_TOKEN`, `SEND_KEY` et `YTDLP_PYTHON` dans `server/.env`.
 - `app/` : l'app Electron en TypeScript (`src/`, compilé dans `out/` par `tsc`). `npm start` ; `LIVEMEME_SERVER=ws://localhost:3210` pour viser un serveur local.
 - `deploy/` : service systemd et `deploy.sh`, qui met en ligne ce qui est sur `main`.
-- Nouvelle version de l'app : monter `version` dans `app/package.json`, puis `npm run release` dans `app/`. Les apps installées se mettent à jour toutes seules, entre deux mèmes.
+- Nouvelle version de l'app : monter `version` dans `app/package.json`, puis `npm run ship` dans `app/`. Seul notre code part (moins de 1 Mo, signé avec `.release-key.pem`, à ne pas perdre) : les apps ouvertes sont prévenues par le serveur et redémarrent dessus en une seconde, jamais pendant un mème. Si une version ne démarre pas, l'app revient à celle installée.
+- Nouvel Electron ou changement de `boot.ts` seulement : monter aussi `shell` à cette version et faire `npm run release` (installateurs complets sur GitHub).
