@@ -67,6 +67,11 @@
     busy = true;
     const { m, el } = item;
     if (!el.failed) {
+      // Scale to fill the zone, low-res memes included (CSS max-* only shrinks).
+      const w = el.naturalWidth || el.videoWidth;
+      const h = el.naturalHeight || el.videoHeight;
+      const zone = document.body.dataset.pos === 'center' ? [0.6, 0.6] : [0.32, 0.36];
+      el.style.width = w ? `${w * Math.min((innerWidth * zone[0]) / w, (innerHeight * zone[1]) / h)}px` : '';
       $('media').replaceChildren(el);
       $('avatar').src = m.author.avatar || '';
       $('name').textContent = m.author.name;
