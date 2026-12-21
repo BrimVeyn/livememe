@@ -5,20 +5,22 @@
   // Layout of <kind>.webp, see art/build.sh. Clips are [first frame, count, fps].
   const CELL = 384;
   const COLS = 8;
-  type Clip = 'walk' | 'idle' | 'fly' | 'dead';
+  type Clip = 'walk' | 'idle' | 'fly' | 'dead' | 'stop';
   interface Kind {
     size: number; // px on screen for a cell
-    clips: Record<Clip, [number, number, number]>;
+    clips: Record<Exclude<Clip, 'stop'>, [number, number, number]> & { stop?: [number, number, number] };
+    stride?: number; // px covered by one walk cycle: legs are whole cycles, so she always stops feet together
     bit: number; // frame that bursts out when hit
     walk: number; // px/s, matches the stride so the feet don't slide
     flee: number;
   }
   const KINDS: Record<PestKind, Kind> = {
     pigeon: { size: 210, clips: { walk: [0, 16, 26], idle: [16, 24, 12], fly: [40, 12, 26], dead: [52, 1, 1] }, bit: 53, walk: 86, flee: 1000 },
-    // No flight: 'fly' is her walk again, played as a panicked run. 'idle' is the cigarette.
-    brigitte: { size: 300, clips: { walk: [0, 16, 16], idle: [16, 32, 10], fly: [0, 16, 48], dead: [48, 1, 1] }, bit: 49, walk: 68, flee: 480 },
+    // No flight: 'fly' is a panicked run. 'idle' is the cigarette. 'stop' goes from walking to standing, and backwards to set off.
+    brigitte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 40], idle: [48, 48, 15], dead: [96, 1, 1] }, bit: 97, stride: 83.4, walk: 90.4, flee: 345 },
   };
-  const MOUTH = { x: 0.64, y: 0.34 }; // Brigitte's, in her cell
+  const STOP_AT = 0.3; // point of the walk cycle where 'stop' takes over, see STOP in art/brigitte.py
+  const MOUTH = { x: 0.6, y: 0.34 }; // Brigitte's, in her cell
   const LIVES = 3;
   const FEET = 0.86; // height of the feet in a cell
 
@@ -31,7 +33,7 @@
   window.pestEnd = (how) => end?.(how);
 
   window.pest = async ({ id, kind = 'pigeon' }) => {
-    const { size: SIZE, clips: CLIPS, bit: BIT, walk: WALK, flee: FLEE } = KINDS[kind];
+    const { size: SIZE, clips: CLIPS, bit: BIT, walk: WALK, flee: FLEE, stride } = KINDS[kind];
     const flies = kind === 'pigeon';
     end?.(); // at most one pigeon: a leaving one is dropped by the second call
     end?.();
@@ -77,6 +79,8 @@
       c.drawImage(sheet, (i % COLS) * CELL, Math.floor(i / COLS) * CELL, CELL, CELL, 0, 0, size, size);
     };
 
+    const STOP_MS = CLIPS.stop ? (CLIPS.stop[1] / CLIPS.stop[2]) * 1000 : 0;
+
     // --- State: x, y are where the feet stand ---
     let lives = LIVES;
     let clip: Clip = flies ? 'fly' : 'walk';
@@ -108,7 +112,11 @@
       to = dest;
       faceRight = to.x >= x;
       legStart = now;
-      legMs = Math.max(300, (Math.hypot(to.x - x, to.y - y) / speed) * 1000);
+      if (stride && !fly) {
+        to.x = x + Math.max(1, Math.round(Math.abs(to.x - x) / stride)) * stride * (faceRight ? 1 : -1);
+        if (clip === 'idle') legStart += STOP_MS; // sets off first
+      }
+      legMs = stride ? (Math.abs(to.x - x) / speed) * 1000 : Math.max(300, (Math.hypot(to.x - x, to.y - y) / speed) * 1000);
       idleUntil = 0;
       setClip(fly ? 'fly' : 'walk', now);
     };
@@ -116,13 +124,13 @@
     const wander = (now: number) => {
       if (flies && Math.random() < 0.35) return go(now, spot(), true, 520);
       const step = rand(160, 460) * (x < innerWidth * 0.25 ? 1 : x > innerWidth * 0.75 ? -1 : Math.random() < 0.5 ? 1 : -1);
-      go(now, { x: x + step, y: Math.min(innerHeight - 12, Math.max(SIZE * 1.2, y + rand(-40, 40))) }, false, WALK);
+      go(now, { x: x + step, y: Math.min(innerHeight - 12, Math.max(SIZE * 1.2, y + (flies ? rand(-40, 40) : rand(-15, 15)))) }, false, WALK);
     };
     const flee = (now: number) => {
       // Far side of the screen from where it was hit.
       const dest = spot();
       dest.x = x > innerWidth / 2 ? rand(SIZE * 0.6, innerWidth * 0.35) : rand(innerWidth * 0.65, innerWidth - SIZE * 0.6);
-      if (!flies) dest.y = Math.min(innerHeight - 12, Math.max(SIZE, y + rand(-120, 120)));
+      if (!flies) dest.y = Math.min(innerHeight - 12, Math.max(SIZE, y + rand(-60, 60)));
       go(now, dest, true, FLEE);
     };
 
@@ -228,6 +236,7 @@
     let puffed = 0;
     let coughed = 0;
     const smoke = (now: number) => {
+      if (now < clipStart) return;
       const cycle = (now - clipStart) / SMOKE_MS;
       const k = cycle % 1;
       if (k > 0.92 && coughed !== Math.floor(cycle) + clipStart) {
@@ -267,22 +276,32 @@
         if (now > idleUntil) wander(now);
         else if (!flies) smoke(now);
       } else {
-        const t = Math.min(1, (now - legStart) / legMs);
-        const e = clip === 'fly' ? t * t * (3 - 2 * t) : t;
+        const t = Math.min(1, Math.max(0, (now - legStart) / legMs));
+        const e = flies && clip === 'fly' ? t * t * (3 - 2 * t) : t;
         x = from.x + (to.x - from.x) * e;
         y = from.y + (to.y - from.y) * e;
         lift = flies && clip === 'fly' ? Math.sin(Math.PI * t) * 110 : 0;
         if (t === 1 && leaving) return finish();
         if (t === 1) {
           setClip('idle', now);
-          idleUntil = now + (flies ? rand(1100, 2600) : SMOKE_MS * (Math.random() < 0.6 ? 1 : 2));
+          idleUntil = now + (flies ? rand(1100, 2600) : STOP_MS + SMOKE_MS * (Math.random() < 0.6 ? 1 : 2));
+          if (!flies) clipStart = now + STOP_MS;
           puffed = 0;
           if (flies && Math.random() < 0.7) coo();
         }
       }
 
-      const [first, count, fps] = CLIPS[clip];
-      const frame = first + (Math.floor(((now - clipStart) / 1000) * fps) % count);
+      let frame: number;
+      const wait = clip === 'idle' ? clipStart - now : legStart - now;
+      if (CLIPS.stop && (clip === 'idle' || clip === 'walk') && wait > 0) {
+        const [first, count] = CLIPS.stop;
+        const t = Math.min(count - 1, Math.floor((wait / STOP_MS) * count));
+        frame = first + (clip === 'walk' ? t : count - 1 - t);
+      } else {
+        const [first, count, fps] = CLIPS[clip as 'walk'];
+        const at = stride && clip === 'walk' ? ((now - legStart) / 1000) * fps + STOP_AT * count : ((now - clipStart) / 1000) * fps;
+        frame = first + (Math.floor(at) % count);
+      }
       if (frame !== drawn) drawCell(ctx, (drawn = frame), px);
       const top = y - lift - SIZE * FEET;
       canvas.style.transform = `translate(${x - SIZE / 2}px, ${top}px) rotate(${spin}deg) scaleX(${faceRight ? 1 : -1})`;

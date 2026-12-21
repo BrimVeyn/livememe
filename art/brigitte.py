@@ -21,11 +21,15 @@ SKIN_HEX = "F2B98C"
 class Nodes:
     """Tiny helper to mix painted zones into a material's colour."""
 
-    def __init__(self, name, base, rough=0.55):
+    def __init__(self, name, base, rough=0.55, rest=False):
         self.m = material(name, base, rough, 0.12)
         self.nt = self.m.node_tree
         self.bsdf = self.nt.nodes["Principled BSDF"]
         self.coord = self.nt.nodes.new("ShaderNodeTexCoord")
+        self.object = self.coord.outputs["Object"]
+        if rest:  # meshes that bend carry their unbent positions, so the pattern sticks to them
+            n = self.nt.nodes.new("ShaderNodeAttribute"); n.attribute_name = "rest"
+            self.object = n.outputs["Vector"]
         rgb = self.nt.nodes.new("ShaderNodeRGB"); rgb.outputs[0].default_value = srgb(base)
         self.color = rgb.outputs[0]
 
@@ -45,7 +49,7 @@ class Nodes:
     def noise(self, scale, detail=0.0):
         n = self.nt.nodes.new("ShaderNodeTexNoise")
         n.inputs["Scale"].default_value, n.inputs["Detail"].default_value = scale, detail
-        self.nt.links.new(self.coord.outputs["Object"], n.inputs["Vector"])
+        self.nt.links.new(self.object, n.inputs["Vector"])
         return n.outputs[0]
 
     def axis(self, i, out="Object"):
@@ -87,22 +91,30 @@ f.paint(f.spot((0.5, 0.03, -0.245), (0.3, 0.25, 0.085), 0.6), "E0233C", 0.85)
 FACE = f.done()
 
 # Red dress with sequins.
-d = Nodes("dress", "D3202E", 0.35)
-v = d.nt.nodes.new("ShaderNodeTexVoronoi"); v.inputs["Scale"].default_value = 17
-d.nt.links.new(d.coord.outputs["Object"], v.inputs["Vector"])
-dots = d.math("SUBTRACT", 1.0, d.smooth(v.outputs["Distance"], 0.16, 0.24))
-d.paint(d.math("MULTIPLY", dots, d.smooth(d.noise(9), 0.48, 0.55)), "FFB3BC", 0.9)
-DRESS = d.done()
+def sequins(name, rest):
+    d = Nodes(name, "D3202E", 0.35, rest)
+    v = d.nt.nodes.new("ShaderNodeTexVoronoi"); v.inputs["Scale"].default_value = 17
+    d.nt.links.new(d.object, v.inputs["Vector"])
+    dots = d.math("SUBTRACT", 1.0, d.smooth(v.outputs["Distance"], 0.16, 0.24))
+    d.paint(d.math("MULTIPLY", dots, d.smooth(d.noise(9), 0.48, 0.55)), "FFB3BC", 0.9)
+    return d.done()
+
+
+DRESS, SKIRT = sequins("dress", False), sequins("skirt", True)
+
+
+def keep_rest(me, points):
+    me.attributes.new("rest", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", [c for p in points for c in p])
 
 # Fishnet stockings, with holes, from the limb's own UVs.
-n = Nodes("fishnet", SKIN_HEX)
+n = Nodes("fishnet", SKIN_HEX, rest=True)
 u, w = n.axis(0, "UV"), n.axis(1, "UV")
 net = None
 for sign in (1, -1):
     t = n.math("FRACT", n.math("ADD", n.math("MULTIPLY", u, 9.0), n.math("MULTIPLY", w, 7.0 * sign)))
     line = n.math("SUBTRACT", 1.0, n.smooth(n.math("ABSOLUTE", n.math("SUBTRACT", t, 0.5)), 0.07, 0.11))
     net = line if net is None else n.math("MAXIMUM", net, line)
-holes = n.math("SUBTRACT", 1.0, n.smooth(n.noise(3.4), 0.58, 0.60))
+holes = n.math("SUBTRACT", 1.0, n.smooth(n.noise(5.0), 0.60, 0.62))
 n.paint(n.math("MULTIPLY", net, holes), "17152B")
 FISHNET = n.done()
 
@@ -110,7 +122,7 @@ EMBER = bpy.data.materials.new("ember"); EMBER.use_nodes = True
 EMBER.node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value = srgb("FF5A1F")
 
 
-def limb(mat, points, radii, at=None):
+def limb(mat, points, radii, at=None, side=Vector((0, 1, 0)), seed=0.0):
     """A soft tapered tube through the points, with UVs around and along it."""
     P = [Vector(p) for p in points]
     path = []
@@ -122,7 +134,6 @@ def limb(mat, points, radii, at=None):
             path.append((pos, radii[i] + (radii[i + 1] - radii[i]) * (t * t * (3 - 2 * t))))
     path.append((P[-1], radii[-1]))
     N, verts, faces, uvs = 28, [], [], []
-    side = Vector((0, 1, 0))
     for i, (p, r) in enumerate(path):
         d = (path[min(i + 1, len(path) - 1)][0] - path[max(i - 1, 0)][0]).normalized()
         x = side.cross(d).normalized(); y = d.cross(x)
@@ -134,6 +145,7 @@ def limb(mat, points, radii, at=None):
             faces.append((i * N + j, i * N + k, (i + 1) * N + k, (i + 1) * N + j))
             uvs += [(j / N, i / L), ((j + 1) / N, i / L), ((j + 1) / N, (i + 1) / L), (j / N, (i + 1) / L)]
     me = bpy.data.meshes.new("limb"); me.from_pydata(verts, [], faces)
+    keep_rest(me, [(0.17 * cos(2 * pi * j / N), 0.17 * sin(2 * pi * j / N), 0.75 * i / L + seed) for i in range(L) for j in range(N)])
     layer = me.uv_layers.new()
     for i, c in enumerate(uvs): layer.data[i].uv = c
     for p in me.polygons: p.use_smooth = True
@@ -152,14 +164,15 @@ def skirt(at, sway):
         for j in range(N):
             a = 2 * pi * j / N
             r = 0.50 + 0.25 * t ** 0.8 + 0.045 * t * t * sin(9 * a)
-            verts.append(Vector((r * 0.92 * cos(a) + sway[0] * t * t, r * sin(a) + sway[1] * t * t, 1.10 - 0.36 * t)))
+            verts.append(Vector((r * 0.92 * cos(a) + sway[0] * t * t, r * sin(a) + sway[1] * t * t, 1.10 - 0.31 * t)))
     for i in range(rings - 1):
         for j in range(N):
             k = (j + 1) % N
             faces.append((i * N + j, (i + 1) * N + j, (i + 1) * N + k, i * N + k))
     me = bpy.data.meshes.new("skirt"); me.from_pydata(verts, [], faces)
+    keep_rest(me, [(v.x - sway[0] * (n // N / (rings - 1)) ** 2, v.y - sway[1] * (n // N / (rings - 1)) ** 2, v.z) for n, v in enumerate(verts)])
     for p in me.polygons: p.use_smooth = True
-    me.materials.append(DRESS)
+    me.materials.append(SKIRT)
     o = bpy.data.objects.new("skirt", me); o.matrix_world = at
     scene.collection.objects.link(o); made.append(o)
     m = o.modifiers.new("t", "SOLIDIFY"); m.thickness = 0.035
@@ -182,64 +195,119 @@ def ease(t):
     return t * t * (3 - 2 * t)
 
 
-YAW = -26  # turned towards us, so the face reads while she walks to the right
+YAW = -26  # standing: turned towards us
+STOP = 0.30  # where in the walk cycle the feet pass each other: walks start and end there
+
+STAND = dict(yaw=YAW, x0=0, z0=0, p0=0, x1=0, z1=0, p1=0, fy=0.20,  # feet: along, up, heel lift; spacing
+             bob=0, lat=0, proll=0, pyaw=0, lean=0, croll=0, cyaw=0,  # pelvis, then chest
+             hyaw=0, hroll=0, hpitch=0, jig=0, skx=0, sky=0, breath=0,
+             nx=0, nz=0, fx=0, fz=0, bag=0, flail=0)
+
+
+def step(ph, reach, duty, heel, push, lift):
+    """One foot at phase ph (0 = heel lands in front): ankle x, extra height, pitch."""
+    ph %= 1
+    if ph < duty:  # planted: slides back at constant speed, exactly as fast as she moves forward
+        t = ph / duty
+        x = reach * (1 - 2 * t)
+        pitch = -heel * (1 - ease(t / 0.16)) + push * ease((t - 0.62) / 0.38) * 0.85
+        up = 0
+    else:
+        t = (ph - duty) / (1 - duty)
+        v = -2 * reach / duty * (1 - duty)  # leaves and meets the ground at ground speed
+        h = t * t * (3 - 2 * t)
+        x = -reach + 2 * reach * h + v * (t * (1 - t) ** 2 - t * t * (1 - t)) * 0.6
+        pitch = push * (0.85 + 0.6 * t) * (1 - ease(t / 0.6)) - heel * ease((t - 0.45) / 0.55)
+        up = lift * sin(pi * t) ** 1.2
+    # The shoe rolls on its heel tip, then on its ball.
+    r = radians(pitch)
+    px, pz = (0.20, -0.20) if pitch > 0 else (-0.08, -0.20)
+    ax = px - (px * cos(r) + pz * sin(r))
+    az = pz - (-px * sin(r) + pz * cos(r))
+    return x + ax, az + up + 0.125 * x, pitch  # 0.125 cancels the camera's tilt: the ground stays level on screen
+
+
+def pose(clip, k):
+    p = dict(STAND)
+    w = lambda n, at: cos(2 * pi * n * (k - at))
+    if clip == "walk":  # a heavy strut in heels
+        for i in (0, 1):
+            p[f"x{i}"], p[f"z{i}"], p[f"p{i}"] = step(k + i * 0.5, 0.40, 0.60, 18, 46, 0.09)
+        p.update(yaw=-9, fy=0.135, bob=0.032 * w(2, 0.31), lat=-0.065 * w(1, 0.30), proll=-7.5 * w(1, 0.24), pyaw=9 * w(1, 0),
+                 lean=2.5, croll=5 * w(1, 0.27), cyaw=-8 * w(1, 0.03), hyaw=-15, hroll=2 * w(1, 0.40), hpitch=1.8 * w(2, 0.42),
+                 jig=0.02 * w(2, 0.42), skx=0.03 * w(2, 0.15), sky=0.06 * w(1, 0.42),
+                 nx=-0.07 * w(1, 0.05), nz=0.03 * w(2, 0.44), fx=0.14 * w(1, 0.04), fz=0.03 * w(2, 0.04), bag=-20 * w(1, 0.17))
+    elif clip == "run":  # panic: airborne between steps, arms in the air
+        for i in (0, 1):
+            p[f"x{i}"], p[f"z{i}"], p[f"p{i}"] = step(k + i * 0.5, 0.42, 0.38, 8, 62, 0.20)
+        p.update(yaw=-9, fy=0.15, bob=0.02 - 0.065 * w(2, 0.19), lat=-0.035 * w(1, 0.19), proll=-7 * w(1, 0.19), pyaw=12 * w(1, 0),
+                 lean=11, croll=6 * w(1, 0.22), cyaw=-11 * w(1, 0.03), hyaw=-13, hroll=4 * w(1, 0.3), hpitch=-6 + 4 * w(2, 0.3),
+                 jig=-0.04 * w(2, 0.29), skx=-0.07 + 0.03 * w(2, 0.3), sky=0.06 * w(1, 0.32),
+                 nx=0.10 * w(1, 0.5), nz=0.10 * w(2, 0.1), fx=0.10 * w(1, 0), fz=0.10 * w(2, 0.35), bag=28 * w(1, 0.1), flail=1)
+    elif clip == "stop":  # walk -> standing; pest.ts plays it backwards to set off
+        a, b, t = pose("walk", STOP), pose("smoke", 0), ease((k * 8 + 1) / 9)
+        p = {n: a[n] + (b[n] - a[n]) * t for n in a}
+    elif clip == "smoke":  # weight on one hip, breathing in on the drag and out on the puff
+        drag = ease((k - 0.16) / 0.24) - ease((k - 0.52) / 0.30)
+        shift = 0.5 - 0.5 * cos(2 * pi * k)
+        p.update(lat=-0.05 - 0.02 * shift, proll=-4.5 - 1.5 * shift, croll=3 + shift, bob=-0.01 + 0.014 * drag, breath=drag,
+                 cyaw=-2 * shift, hroll=-2 + 3 * shift, x1=0.07, p1=0, bag=3 * sin(2 * pi * k), fx=0.012 * sin(2 * pi * k), nz=0.012 * drag)
+    elif clip == "dead":
+        p.update(x0=0.18, z0=0.08, p0=20, x1=-0.18, p1=48)
+    return p
 
 
 def build(clip, k):
     if clip == "butt":
         cigarette(M((-0.75, 0, 1.28), (0, -25, YAW), 4.2), 1.0)
         return
-    a = 2 * pi * k
     dead = clip == "dead"
-    bob = sway = twist = 0.0
-    feet = [(0.02, 0, 0), (0.02, 0, 0)]
+    p_ = pose(clip, k)
+    g = lambda n: p_[n]
     lid, brow, puff, glow, raise_ = 0.26, 0.0, 0.0, 0.0, 0.0
-    head_rot = [0, 0, 0]
-    bag = 0.0
-
-    if clip == "walk":
-        bob = 0.045 * abs(sin(a)); sway = 7 * sin(a); twist = 7 * cos(a)
-        head_rot = [-5 * sin(a), 2 * cos(2 * a), -4 * cos(a)]
-        bag = 20 * cos(a)
-        for i, ph in enumerate((0, pi)):
-            s = a + ph
-            feet[i] = (-0.25 * cos(s), 0.14 * max(0, sin(s)), 24 * max(0, sin(s)))
-    elif clip == "smoke":
+    if clip == "smoke":
         # Hand up, long drag, hand down, slow exhale (the puffs are drawn by pest.ts).
         raise_ = ease(k / 0.18) - ease((k - 0.46) / 0.14)
         glow = ease((k - 0.2) / 0.06) - ease((k - 0.42) / 0.06)
         puff = ease((k - 0.56) / 0.05) - ease((k - 0.86) / 0.06)
         lid = 0.26 + 0.26 * glow + 0.18 * puff
-        head_rot = [0, -9 * puff + 3 * glow, 6 * puff]
-        bob = 0.012 * glow
+        p_["hpitch"] += -9 * puff + 3 * glow
+        p_["hyaw"] += 6 * puff
+    elif clip == "run":
+        lid, brow = 0.08, 0.05
     elif dead:
         lid, brow = 0.0, 0.06
-        feet = [(0.20, 0.08, 20), (-0.16, 0.0, 48)]
 
-    base = M(rot=(0, 0, YAW))
-    root = base @ M((0, 0, bob), (sway, 0, twist))
+    # Pelvis and chest turn against each other around the waist; the head stays level.
+    base = M(rot=(0, 0, g("yaw")))
+    waist = base @ M((0, g("lat"), g("bob")))
+    hips = waist @ M((0, 0, 1.0), (g("proll"), g("lean") * 0.4, g("pyaw"))) @ M((0, 0, -1.0))
+    root = waist @ M((0, 0, 1.15), (g("croll"), g("lean"), g("cyaw"))) @ M((0, 0, -1.15 + 0.02 * g("breath")))
+    LEG = 0.385  # thigh = shin
 
     # Legs: fishnet, stiletto heels.
     for i, side in enumerate((-1, 1)):
-        x, lift, toe = feet[i]
-        hip = root @ Vector((0, side * 0.25, 0.92))
-        T = base @ M((x + 0.02, side * 0.20, 0.20 + lift), (0, toe, 0))
+        hip = hips @ Vector((0, side * 0.24, 0.92))
+        T = base @ M((g(f"x{i}") + 0.02, side * g("fy"), 0.20 + g(f"z{i}")), (0, g(f"p{i}"), 0))
         ankle = T.translation
-        bend = base.to_3x3() @ Vector((0.10 + lift * 0.8, side * 0.02, 0))
+        shin = ankle - hip
+        bend = (base.to_3x3() @ Vector((0, 1, 0))).cross(shin).normalized() * -max(0.045, max(0, LEG ** 2 - shin.length_squared / 4) ** 0.5)
         knee = (hip + ankle) / 2 + bend
-        limb(FISHNET, [hip, (hip + knee) / 2 + bend * 0.35, knee, (knee + ankle) / 2 - bend * 0.1, ankle], [0.225, 0.215, 0.155, 0.150, 0.075])
+        limb(FISHNET, [hip, (hip + knee) / 2 + bend * 0.35, knee, (knee + ankle) / 2 - bend * 0.1, ankle], [0.225, 0.215, 0.155, 0.150, 0.075], side=base.to_3x3() @ Vector((0, 1, 0)), seed=10 + i * 3)
         blob(SHOE, [T @ M((0.21, 0, -0.155), (0, 8, 0), (0.15, 0.095, 0.055)),
                     T @ M((0.09, 0, -0.10), (0, 34, 0), (0.15, 0.08, 0.05)),
                     T @ M((-0.03, 0, -0.03), (0, 20, 0), (0.10, 0.085, 0.075))], 0.014, 6)
         limb(SHOE, [T @ Vector((-0.07, 0, -0.03)), T @ Vector((-0.085, 0, -0.11)), T @ Vector((-0.08, 0, -0.195))], [0.05, 0.028, 0.022])
 
     # Flesh: torso, neck, arms and hands are one piece of clay, fused at the very end.
-    flesh = [root @ M((0, 0, 1.30), scale=(0.40, 0.46, 0.36)), root @ M((0, 0, 1.50), scale=(0.28, 0.40, 0.17)),
+    flesh = [root @ M((0, 0, 1.36), scale=(0.38, 0.44, 0.27)), root @ M((0, 0, 1.50), scale=(0.28, 0.40, 0.17)),
              root @ M((0.03, 0, 1.66), scale=(0.21, 0.23, 0.16)), root @ M((0.04, 0, 1.78), scale=(0.19, 0.20, 0.16))]
-    blob(DRESS, [M((0.02, 0, 1.10), scale=(0.49, 0.53, 0.28)), M((0.06, 0, 1.24), scale=(0.41, 0.48, 0.17)),
-                 M((0.27, -0.20, 1.35), scale=(0.23, 0.225, 0.20)), M((0.27, 0.20, 1.35), scale=(0.23, 0.225, 0.20))],
+    twist = root.inverted() @ hips
+    jig, air = g("jig"), 1 + 0.035 * g("breath")
+    blob(DRESS, [twist @ M((0.02, 0, 1.08), scale=(0.49, 0.53, 0.26)), twist @ M((0.12, 0, 1.03), scale=(0.46, 0.48, 0.22)), M((0.03, 0, 1.17 + jig * 0.4), scale=(0.47, 0.51, 0.22)), M((0.06, 0, 1.24), scale=(0.41, 0.48, 0.17)),
+                 M((0.27, -0.20, 1.35 + jig), scale=(0.23 * air, 0.225, 0.20)), M((0.27, 0.20, 1.35 + jig), scale=(0.23 * air, 0.225, 0.20))],
          0.02, 16, at=root)
-    skirt(root, (-0.05 * sin(a) if clip == "walk" else 0, 0.05 * sin(a) if clip == "walk" else 0))
+    skirt(hips, (g("skx"), g("sky")))
     for side in (-1, 1):
         tube(DRESS, [root @ Vector(p) for p in ((0.40, side * 0.24, 1.47), (0.29, side * 0.27, 1.62), (0.05, side * 0.28, 1.70), (-0.2, side * 0.26, 1.55))], 0.032)
     # Chest hair.
@@ -249,7 +317,9 @@ def build(clip, k):
         tube(HAIR, [p, (p + q) / 2, q], 0.0075)
 
     # Head.
-    H = root @ M((0.05, 0, 2.17), head_rot)
+    neck = root @ Vector((0.05, 0, 2.17))
+    if dead: H = root @ M((0.05, 0, 2.17))
+    else: H = Matrix.Translation(neck) @ base.to_3x3().to_4x4() @ M(rot=(g("hroll"), g("hpitch"), g("hyaw")))
     blob(FACE, [M((0, 0, 0.10), scale=(0.47, 0.54, 0.46)), M((0.02, 0, -0.17), scale=(0.46, 0.48, 0.36)),
                 M((0.13, 0, -0.33), scale=(0.29, 0.31, 0.17))], 0.024, 12, at=H)
     for side in (-1, 1):
@@ -302,13 +372,16 @@ def build(clip, k):
     # Near arm: the cigarette. Far arm: the handbag.
     mouth = H @ Vector((0.50, -0.05, -0.27))
     if dead:
-        hands = [root @ Vector((0.42, -0.98, 1.72)), root @ Vector((0.20, 0.98, 2.02))]
-        elbows = [root @ Vector((0.16, -0.80, 1.42)), root @ Vector((0.05, 0.80, 1.55))]
+        hands = [root @ Vector((0.42, -0.98, 1.72)), root @ Vector((0.14, 0.88, 1.84))]
+        elbows = [root @ Vector((0.16, -0.80, 1.42)), root @ Vector((0.04, 0.74, 1.48))]
     else:
-        rest = root @ Vector((0.52, -0.60 + 0.02 * sin(a), 1.38))
+        rest = root @ Vector((0.52 + g("nx"), -0.60, 1.38 + g("nz")))
         up = mouth + root.to_3x3() @ Vector((0.10, -0.30, -0.30))
-        hands = [rest.lerp(up, raise_), root @ Vector((0.38, 0.86, 1.08))]
-        elbows = [root @ Vector((0.16 + 0.12 * raise_, -0.74, 1.18 + 0.10 * raise_)), root @ Vector((0.12, 0.86, 1.36))]
+        hands = [rest.lerp(up, raise_), root @ Vector((0.27 + g("fx"), 0.75, 1.12 + g("fz")))]
+        elbows = [root @ Vector((0.16 + 0.12 * raise_ + 0.6 * g("nx"), -0.74, 1.18 + 0.10 * raise_)), root @ Vector((0.03 + 0.35 * g("fx"), 0.68, 1.27))]
+        if g("flail"):
+            hands = [root @ Vector((0.36 + g("nx"), -0.84, 1.72 + g("nz"))), root @ Vector((0.32 + g("fx"), 0.80, 1.68 + g("fz")))]
+            elbows = [root @ Vector((0.12, -0.76, 1.38)), root @ Vector((0.10, 0.74, 1.40))]
     for i, side in enumerate((-1, 1)):
         # One soft curve from inside the chest to the palm: sloping shoulder, round elbow, no joint.
         d = (hands[i] - elbows[i]).normalized()
@@ -339,7 +412,7 @@ def build(clip, k):
         start = held.lerp(mouth, ease((raise_ - 0.6) / 0.4))
         aim = out.lerp(root.to_3x3() @ Vector((0.85, -0.75, 0.02)), raise_).normalized()
         cigarette(Matrix.Translation(start) @ aim.to_track_quat("X", "Z").to_matrix().to_4x4() @ M(scale=1.55), glow)
-        B = Matrix.Translation(hands[1] + Vector((0, 0, -0.03))) @ base.to_3x3().to_4x4() @ M(rot=(0, bag, 0), scale=1.15)
+        B = Matrix.Translation(hands[1] + Vector((0, 0, -0.03))) @ base.to_3x3().to_4x4() @ M(rot=(0, g("bag"), 0), scale=1.15)
         tube(BAG, [B @ Vector(p) for p in ((-0.15, 0, -0.24), (-0.13, 0, -0.03), (0, 0, 0.03), (0.13, 0, -0.03), (0.15, 0, -0.24))], 0.024)
         blob(BAG, [B @ M((x * (1 - 0.18 * u), 0, -0.45 + 0.2 * u), scale=(0.10, 0.095, 0.085)) for u in (0, 0.25, 0.5, 0.75, 1) for x in [-0.17 + 0.034 * q for q in range(11)]], 0.014, 14)
         ball(GOLD, B @ M((0, -0.10, -0.33), scale=(0.06, 0.022, 0.042)))
@@ -349,4 +422,4 @@ def build(clip, k):
         print("MOUTH", round(c.x, 3), round(1 - c.y, 3))
 
 
-render({"walk": 16, "smoke": 32, "dead": 1, "butt": 1}, build)
+render({"walk": 24, "stop": 8, "run": 16, "smoke": 48, "dead": 1, "butt": 1}, build)
