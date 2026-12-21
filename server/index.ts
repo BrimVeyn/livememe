@@ -374,6 +374,7 @@ if (process.env.DISCORD_TOKEN) {
   });
   bot.on(Events.GuildCreate, register);
 
+  // Rule: every reply is Ephemeral. The bot never posts anything the whole channel can see.
   bot.on(Events.InteractionCreate, async (i) => {
     if (!i.isChatInputCommand()) return;
     if (i.commandName === 'lier') {
