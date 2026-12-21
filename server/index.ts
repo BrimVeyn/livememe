@@ -12,6 +12,7 @@ const HOST = process.env.HOST; // 127.0.0.1 in production, behind the tunnel
 const DATA_DIR = process.env.DATA_DIR || import.meta.dirname; // links.json + downloaded videos
 const PUBLIC_URL = process.env.PUBLIC_URL || `http://localhost:${PORT}`; // how clients reach /media
 const SEND_KEY = process.env.SEND_KEY; // protects POST /send (tests, future web UI)
+const KLIPY_KEY = process.env.KLIPY_KEY; // klipy.com links, see klipyFile()
 const PYTHON = process.env.YTDLP_PYTHON || 'python3'; // must be able to import yt_dlp, see ytdl.py
 const DELAY_MS = 2000; // every client preloads during this delay, then all play together
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
@@ -85,6 +86,8 @@ const VIDEO_SITES = /(^|\.)(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|x\
 async function resolveMedia(url: string, kind?: Kind): Promise<{ url: string; kind: Kind }> {
   if (!/^https?:\/\//.test(url ?? '')) throw new Error('lien invalide');
   if (kind) return { url, kind }; // Discord attachments already say what they are
+  const klipy = /^https:\/\/(?:www\.)?klipy\.com\/(gifs|stickers)\/([\w-]+)/.exec(url);
+  if (klipy) return { url: await klipyFile(klipy[1], klipy[2]), kind: 'image' };
   if (!VIDEO_SITES.test(new URL(url).hostname)) {
     const head = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5000) }).catch(() => null);
     const type = head?.ok ? (head.headers.get('content-type') ?? '') : '';
@@ -102,6 +105,23 @@ async function resolveMedia(url: string, kind?: Kind): Promise<{ url: string; ki
   if (!file) throw new Error('vidéo trop longue (5 min max) ou trop lourde');
   setTimeout(() => fs.rmSync(path.join(MEDIA_DIR, file), { force: true }), 3600_000);
   return { url: `${PUBLIC_URL}/media/${file}`, kind: 'video' };
+}
+
+// klipy.com pages sit behind a bot check; their API gives the file from the page's slug.
+async function klipyFile(type: string, slug: string): Promise<string> {
+  if (!KLIPY_KEY) throw new Error('liens KLIPY pas encore activés');
+  const res = await fetch(`https://api.klipy.com/api/v1/${KLIPY_KEY}/${type}/items?slugs=${encodeURIComponent(slug)}`, {
+    signal: AbortSignal.timeout(5000),
+  }).catch(() => null);
+  type File = Record<string, { url: string } | undefined>;
+  const body = res?.ok ? ((await res.json()) as { data?: { data?: { file?: Record<string, File | undefined> }[] } }) : null;
+  const file = body?.data?.data?.[0]?.file;
+  const gif = file?.hd?.gif?.url ?? file?.md?.gif?.url;
+  if (!gif) {
+    console.error(`klipy failed for ${type}/${slug}: HTTP ${res?.status}`);
+    throw new Error('GIF KLIPY introuvable');
+  }
+  return gif;
 }
 
 // One long-lived Python process with yt-dlp already imported (ytdl.py), restarted if it dies.

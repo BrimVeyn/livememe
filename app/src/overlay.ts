@@ -65,7 +65,9 @@
       const [zw, zh] = document.body.dataset.pos === 'center' ? [0.6, 0.6] : [0.32, 0.36];
       el.style.width = w ? `${w * Math.min((innerWidth * zw) / w, (innerHeight * zh) / h)}px` : '';
       $('media').replaceChildren(el);
-      $<HTMLImageElement>('avatar').src = m.author.avatar || '';
+      const avatar = $<HTMLImageElement>('avatar');
+      avatar.hidden = !m.author.avatar; // no broken-image icon for test memes
+      avatar.src = m.author.avatar || '';
       $('name').textContent = m.author.name;
       $('caption').textContent = m.caption;
       $('card').classList.add('show');

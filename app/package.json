@@ -61,7 +61,11 @@
       "oneClick": true,
       "perMachine": false,
       "runAfterFinish": true
-    }
+    },
+    "electronLanguages": [
+      "fr",
+      "en"
+    ]
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
