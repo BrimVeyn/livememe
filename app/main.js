@@ -1,8 +1,9 @@
-const { app, BrowserWindow, Menu, Tray, screen } = require('electron');
+const { app, BrowserWindow, Menu, Tray, globalShortcut, screen } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const SERVER = process.env.LIVEMEME_SERVER || require('./config.json').server;
+const SKIP_KEY = 'Control+Shift+X';
 const POSITIONS = { center: 'Centre', tl: 'Haut gauche', tr: 'Haut droite', bl: 'Bas gauche', br: 'Bas droite' };
 
 const settingsFile = path.join(app.getPath('userData'), 'settings.json');
@@ -40,7 +41,11 @@ app.whenReady().then(() => {
   tray = new Tray(path.join(__dirname, process.platform === 'darwin' ? 'iconTemplate.png' : 'icon.png'));
   refreshMenu();
   connect();
+  if (!globalShortcut.register(SKIP_KEY, skip)) console.error(`shortcut ${SKIP_KEY} already taken`);
 });
+app.on('will-quit', () => globalShortcut.unregisterAll());
+
+const skip = () => win.webContents.executeJavaScript('skip()');
 
 function connect() {
   const ws = new WebSocket(SERVER);
@@ -48,6 +53,8 @@ function connect() {
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.type === 'meme') win.webContents.executeJavaScript(`play(${e.data})`); // server JSON is a valid JS literal
+    if (msg.type === 'stop') skip();
+    if (msg.type === 'clear') win.webContents.executeJavaScript('clearAll()');
     if (msg.type === 'code') setStatus(`Tape /lier ${msg.code} sur Discord`, msg.code);
     if (msg.type === 'linked') {
       if (msg.token) saveSettings({ token: msg.token });
@@ -79,6 +86,7 @@ function refreshMenu() {
     Menu.buildFromTemplate([
       { label: status, enabled: false },
       { type: 'separator' },
+      { label: 'Couper le mème en cours', accelerator: SKIP_KEY, click: skip },
       {
         label: 'Position',
         submenu: Object.entries(POSITIONS).map(([id, label]) => ({

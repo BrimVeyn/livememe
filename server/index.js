@@ -143,6 +143,12 @@ function broadcast({ url, kind, caption = '', author = {} }, guild) {
     author: { name: String(author.name ?? '?').slice(0, 40), avatar: author.avatar ?? '' },
     delay: DELAY_MS,
   });
+  const n = deliver(msg, guild);
+  console.log(`meme from ${author.name} -> ${n} client(s)`);
+  return n;
+}
+
+function deliver(msg, guild) {
   let n = 0;
   for (const ws of wss.clients) {
     if (ws.readyState !== ws.OPEN) continue;
@@ -150,7 +156,6 @@ function broadcast({ url, kind, caption = '', author = {} }, guild) {
     ws.send(msg);
     n++;
   }
-  console.log(`meme from ${author.name} -> ${n} client(s)`);
   return n;
 }
 
@@ -163,6 +168,10 @@ if (process.env.DISCORD_TOKEN) {
     .addAttachmentOption((o) => o.setName('fichier').setDescription('Image, gif ou vidéo'))
     .addStringOption((o) => o.setName('lien').setDescription('Lien TikTok, YouTube, image ou vidéo'))
     .addStringOption((o) => o.setName('legende').setDescription('Texte sous le mème').setMaxLength(200));
+  const stopCommand = new SlashCommandBuilder().setName('stop').setDescription('Coupe le mème en cours chez tout le monde');
+  const clearCommand = new SlashCommandBuilder()
+    .setName('clearqueue')
+    .setDescription("Coupe le mème en cours et vide la file d'attente chez tout le monde");
   const linkCommand = new SlashCommandBuilder()
     .setName('lier')
     .setDescription('Relie ton app LiveMeme à ton compte Discord')
@@ -171,7 +180,7 @@ if (process.env.DISCORD_TOKEN) {
   const bot = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
   // Guild commands show up instantly, global ones can lag.
   const register = (g) =>
-    g.commands.set([command, linkCommand]).then(
+    g.commands.set([command, stopCommand, clearCommand, linkCommand]).then(
       () => console.log(`discord: commands ready on "${g.name}"`),
       (e) => console.error(`discord: /meme failed on "${g.name}": ${e.message}`),
     );
@@ -189,6 +198,11 @@ if (process.env.DISCORD_TOKEN) {
         content: ok ? 'App liée à ton compte. Tu verras les mèmes quand tu es en vocal.' : "Code inconnu : regarde celui affiché dans le menu de l'app.",
         flags: MessageFlags.Ephemeral,
       });
+    }
+    if (i.commandName === 'stop' || i.commandName === 'clearqueue') {
+      const n = deliver(JSON.stringify({ type: i.commandName === 'stop' ? 'stop' : 'clear' }), i.guild);
+      const what = i.commandName === 'stop' ? 'Mème coupé' : 'File vidée';
+      return i.reply({ content: `${what} pour ${n} personne(s) en vocal.`, flags: MessageFlags.Ephemeral });
     }
     if (i.commandName !== 'meme') return;
     const file = i.options.getAttachment('fichier');

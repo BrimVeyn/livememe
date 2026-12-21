@@ -42,11 +42,25 @@
   document.body.dataset.pos = new URLSearchParams(location.search).get('position') || 'center';
 
   const IMAGE_MS = 6000;
-  const VIDEO_MAX_MS = 30000;
+  const VIDEO_MAX_MS = 5 * 60_000; // same cap as the server's downloads; also covers direct links and stalled videos
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const queue = [];
   let busy = false;
+  let skipCurrent = () => {};
+  let generation = 0; // bumped by clearAll() so memes still in their sync delay are dropped too
+
+  // Ctrl+Shift+X (local) and /stop (everyone): end the current meme, the queue goes on.
+  function skip() {
+    skipCurrent();
+  }
+
+  // /clearqueue: end the current meme and drop everything waiting.
+  function clearAll() {
+    generation++;
+    queue.length = 0;
+    skip();
+  }
 
   // Called by main.js for each meme from the server. Media starts loading now,
   // display waits `delay` so every screen shows it at the same moment.
@@ -55,7 +69,9 @@
     el.onerror = () => (el.failed = true);
     if (m.kind === 'video') el.preload = 'auto';
     el.src = m.url;
+    const g = generation;
     setTimeout(() => {
+      if (g !== generation) return;
       queue.push({ m, el });
       if (!busy) next();
     }, m.delay);
@@ -77,13 +93,15 @@
       $('name').textContent = m.author.name;
       $('caption').textContent = m.caption;
       $('card').classList.add('show');
+      const skipped = new Promise((r) => (skipCurrent = r));
       if (m.kind === 'video') {
         el.play().catch(() => {});
-        await Promise.race([new Promise((r) => (el.onended = el.onerror = r)), sleep(VIDEO_MAX_MS)]);
+        await Promise.race([new Promise((r) => (el.onended = el.onerror = r)), sleep(VIDEO_MAX_MS), skipped]);
         el.pause();
       } else {
-        await sleep(IMAGE_MS);
+        await Promise.race([sleep(IMAGE_MS), skipped]);
       }
+      skipCurrent = () => {};
       $('card').classList.remove('show');
       await sleep(250);
       $('media').replaceChildren();
