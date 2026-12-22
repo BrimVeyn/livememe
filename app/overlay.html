@@ -20,7 +20,7 @@
   #media > * { display: block; max-width: 60vw; max-height: 60vh; border-radius: 14px; box-shadow: 0 10px 40px #0008; }
   body:not([data-pos='center']) #media > * { max-width: 32vw; max-height: 36vh; }
 
-  #who, .pest .from {
+  #who, .pest-senders .from {
     position: absolute; top: -14px; left: -14px; display: flex; align-items: center; gap: 8px;
     padding: 4px 12px 4px 4px; border-radius: 999px; background: #111d; color: #fff; font-weight: 600; font-size: 15px;
   }
@@ -33,8 +33,9 @@
 
   .pest { position: fixed; inset: 0; overflow: hidden; }
   .pest > * { position: absolute; top: 0; left: 0; }
-  .pest .from { top: 40px; left: 32px; }
-  body[data-pos='tl'] .pest .from { left: auto; right: 32px; } /* memes are in that corner */
+  .pest-senders { position: fixed; top: 40px; left: 32px; display: flex; flex-flow: column wrap; align-items: flex-start; gap: 6px; max-height: calc(100vh - 60px); }
+  .pest-senders .from { position: static; }
+  body[data-pos='tl'] .pest-senders { left: auto; right: 32px; align-items: flex-end; flex-wrap: wrap-reverse; } /* memes are in that corner */
   .pest .bird { will-change: transform; }
   .pest .feather { width: 48px; height: 48px; }
   .pest .puff { width: 46px; height: 46px; margin: -23px; background: radial-gradient(closest-side, #ffffffd9, #dfe3ee80 55%, #dfe3ee00); }

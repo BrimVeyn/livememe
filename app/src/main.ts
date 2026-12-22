@@ -133,7 +133,7 @@ const skip = () => run(`skip(); pestEnd('skipped')`);
 type ServerMessage =
   | ({ type: 'meme' } & Meme)
   | ({ type: 'pest' } & Pest)
-  | { type: 'pest-end' }
+  | { type: 'pest-end'; id?: string }
   | { type: 'stop' }
   | { type: 'clear' }
   | { type: 'code'; code: string }
@@ -149,7 +149,7 @@ function connect() {
     const msg = JSON.parse(data) as ServerMessage;
     if (msg.type === 'meme') run(`play(${data})`); // server JSON is a valid JS literal
     if (msg.type === 'pest') run(`pest(${data})`);
-    if (msg.type === 'pest-end') run('pestEnd()');
+    if (msg.type === 'pest-end') run(`pestEnd(undefined, ${JSON.stringify(msg.id)})`);
     if (msg.type === 'stop') run('skip()');
     if (msg.type === 'version') void updateCode(msg.version);
     if (msg.type === 'clear') run('clearAll()');

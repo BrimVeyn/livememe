@@ -57,6 +57,7 @@ type PestKind = 'pigeon' | 'brigitte' | 'warrox' | 'gadget';
 interface Pest {
   id: string;
   kind?: PestKind;
+  entry?: 'left' | 'right' | 'bottom';
   author?: { name: string; avatar?: string }; // who sent it
 }
 
@@ -76,5 +77,5 @@ interface Window {
   configure(c: OverlayConfig): void;
   visible(what: 'meme' | 'pest', on: boolean): void;
   pest(p: Pest): void;
-  pestEnd(how?: PestEnd): void;
+  pestEnd(how?: PestEnd, id?: string): void;
 }

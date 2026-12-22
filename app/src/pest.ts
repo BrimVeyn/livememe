@@ -39,32 +39,75 @@
   const el = <T extends HTMLElement>(tag: string, className: string) =>
     Object.assign(document.createElement(tag), { className }) as T;
 
-  let end: ((how?: PestEnd) => void) | null = null; // ends the current pigeon; with a reason, tells the server
+  interface ActivePest {
+    stop(how?: PestEnd): void;
+    tick(now: number): void;
+    over(): boolean;
+    hit(): void;
+  }
+  const active = new Map<string, ActivePest>();
+  const pending = new Map<string, (how?: PestEnd) => void>();
+  const senders = el('div', 'pest-senders');
+  let mouse = { x: -1e4, y: -1e4 };
+  let hovering = false;
+  let raf = 0;
+  let audio: AudioContext;
 
-  window.pestEnd = (how) => end?.(how);
+  function updateHover(on: boolean) {
+    if (on !== hovering) pestApi.hover((hovering = on));
+  }
 
-  window.pest = async ({ id, kind = 'pigeon', author }) => {
+  function animate(now: number) {
+    let over = false;
+    for (const pest of active.values()) {
+      pest.tick(now);
+      if (pest.over()) over = true;
+    }
+    updateHover(over && active.size > 0);
+    if (active.size) raf = requestAnimationFrame(animate);
+  }
+
+  const onMove = (e: MouseEvent) => (mouse = { x: e.clientX, y: e.clientY });
+  const onDown = (e: MouseEvent) => {
+    onMove(e);
+    // Insertion order matches the stacking order in the DOM.
+    let target: ActivePest | undefined;
+    for (const pest of active.values()) if (pest.over()) target = pest;
+    target?.hit();
+  };
+
+  window.pestEnd = (how, id) => {
+    if (id !== undefined) {
+      const stop = active.get(id)?.stop ?? pending.get(id);
+      stop?.(how);
+      return;
+    }
+    // The global shortcut and older servers can still dismiss the whole group.
+    for (const pest of active.values()) pest.stop(how);
+    for (const stop of pending.values()) stop(how);
+  };
+
+  window.pest = async ({ id, kind = 'pigeon', author, entry }) => {
+    if (active.has(id) || pending.has(id)) return;
     const { size: SIZE, clips: CLIPS, bits: BITS, walk: WALK, flee: FLEE, stride, impact } = KINDS[kind];
     const flies = kind === 'pigeon';
     const drives = kind === 'warrox';
-    end?.(); // at most one pigeon: a leaving one is dropped by the second call
-    end?.();
     const sheet = new Image();
     sheet.src = `${kind}.webp`;
-    let live = true;
-    let raf = 0;
     const stage = el('div', 'pest');
-    const audio = new AudioContext();
-
+    const badge = el('div', 'from');
     const finish = () => {
-      live = false;
+      pending.delete(id);
+      if (!active.delete(id)) return;
+      stage.remove();
+      badge.remove();
+      if (active.size) return;
       cancelAnimationFrame(raf);
       removeEventListener('mousemove', onMove);
       removeEventListener('mousedown', onDown);
-      stage.remove();
+      senders.remove();
       audio.close();
-      if (end === stop) end = null;
-      pestApi.hover(false);
+      updateHover(false);
       window.visible('pest', false);
     };
     const report = (how: PestEnd) => pestApi.done(id, how);
@@ -77,7 +120,7 @@
       lives = 0;
       go(performance.now(), { x: x > innerWidth / 2 ? innerWidth + SIZE : -SIZE, y: flies ? -20 : y }, !drives, FLEE * 0.7);
     };
-    end = stop;
+    pending.set(id, stop);
 
     // --- Sprite ---
     const canvas = el<HTMLCanvasElement>('canvas', 'bird');
@@ -91,10 +134,8 @@
     const shadow = el('div', 'shadow');
     stage.append(shadow, canvas);
     if (author) {
-      const from = el('div', 'from');
-      if (author.avatar) from.append(Object.assign(new Image(), { src: author.avatar, alt: '' }));
-      from.append(`${NAMES[kind]} envoyé${kind === 'brigitte' ? 'e' : ''} par ${author.name}`);
-      stage.prepend(from); // behind the pest
+      if (author.avatar) badge.append(Object.assign(new Image(), { src: author.avatar, alt: '' }));
+      badge.append(`${NAMES[kind]} envoyé${kind === 'brigitte' ? 'e' : ''} par ${author.name}`);
     }
     const drawCell = (c: CanvasRenderingContext2D, i: number, size: number) => {
       c.clearRect(0, 0, size, size);
@@ -109,7 +150,7 @@
     let clip: Clip = flies ? 'fly' : 'walk';
     let clipStart = 0;
     let drawn = -1;
-    const fromLeft = Math.random() < 0.5;
+    const fromLeft = entry ? entry !== 'right' : Math.random() < 0.5;
     let x = fromLeft ? -SIZE / 2 : innerWidth + SIZE / 2;
     let y = innerHeight * (flies ? 0.3 : rand(0.55, 0.9));
     let from = { x, y };
@@ -123,8 +164,6 @@
     let hitAt = 0;
     let deadAt = 0;
     let leaving = false;
-    let mouse = { x: -1e4, y: -1e4 };
-    let hovering = false;
     let hasJar = drives;
 
     const setClip = (c: Clip, now: number) => {
@@ -163,14 +202,12 @@
 
     // --- Mouse ---
     const over = () => {
+      if (!active.has(id)) return false;
       const dx = (mouse.x - x) / (SIZE * 0.36);
       const dy = (mouse.y - (y - lift - SIZE * 0.5)) / (SIZE * 0.46);
       return !hitAt && lives > 0 && dx * dx + dy * dy < 1;
     };
-    const onMove = (e: MouseEvent) => (mouse = { x: e.clientX, y: e.clientY });
-    const onDown = (e: MouseEvent) => {
-      onMove(e);
-      if (!over()) return;
+    const hit = () => {
       const now = performance.now();
       lives--;
       if (impact) {
@@ -337,7 +374,6 @@
 
     // --- Loop ---
     const tick = (now: number) => {
-      raf = requestAnimationFrame(tick);
       if (hitAt && impact && now - hitAt >= 1000 * impact[1] / impact[2]) {
         hitAt = 0;
         if (lives) flee(now);
@@ -408,25 +444,39 @@
       const far = 1 - lift / 220;
       shadow.style.transform = `translate(${x - 50}px, ${y - 11}px) scale(${far})`;
       shadow.style.opacity = deadAt ? '0' : String(0.9 * far);
-
-      if (over() !== hovering) pestApi.hover((hovering = !hovering));
     };
 
     try {
       await sheet.decode();
     } catch {
-      return; // sheet missing: the server's timeout ends the round
+      if (pending.get(id) === stop) finish();
+      return;
     }
-    if (!live) return;
+    if (pending.get(id) !== stop) return;
+    pending.delete(id);
+    if (!active.size) {
+      audio = new AudioContext();
+      document.body.append(senders);
+      window.visible('pest', true);
+      addEventListener('mousemove', onMove);
+      addEventListener('mousedown', onDown);
+      raf = requestAnimationFrame(animate);
+    }
+    active.set(id, { stop, tick, over, hit });
+    if (author) senders.append(badge);
     document.body.append(stage);
-    window.visible('pest', true);
-    addEventListener('mousemove', onMove);
-    addEventListener('mousedown', onDown);
     const now = performance.now();
     clipStart = now;
-    // The others just stroll in.
-    if (flies) go(now, { x: innerWidth * rand(0.3, 0.7), y: innerHeight * rand(0.5, 0.85) }, true, 620);
+    // Separate entry lanes for /gang. The inspector walks up from below.
+    if (entry === 'bottom') {
+      x = innerWidth / 2 - 2 * (stride ?? 0);
+      y = innerHeight + SIZE * FEET;
+      go(now, { x: innerWidth / 2, y: innerHeight - 20 }, false, WALK);
+    } else if (entry) {
+      y = Math.min(innerHeight - 20, Math.max(SIZE * FEET, innerHeight * (fromLeft ? 0.42 : 0.68)));
+      const inset = Math.min(SIZE * 0.85, innerWidth * 0.23);
+      go(now, { x: fromLeft ? inset : innerWidth - inset, y }, false, WALK);
+    } else if (flies) go(now, { x: innerWidth * rand(0.3, 0.7), y: innerHeight * rand(0.5, 0.85) }, true, 620);
     else go(now, { x: fromLeft ? SIZE * 0.8 : innerWidth - SIZE * 0.8, y }, false, WALK);
-    raf = requestAnimationFrame(tick);
   };
 }
