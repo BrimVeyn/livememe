@@ -57,6 +57,7 @@ type PestKind = 'pigeon' | 'brigitte' | 'warrox';
 interface Pest {
   id: string;
   kind?: PestKind;
+  author?: { name: string; avatar?: string }; // who sent it
 }
 
 interface PestApi {

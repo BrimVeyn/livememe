@@ -28,6 +28,7 @@
   const LID = 127;
   const SEAL = 128;
   const SLAP = 0.62; // point of 'open' where the lid flies off, see art/warrox.py
+  const NAMES: Record<PestKind, string> = { pigeon: 'Pigeon', brigitte: 'Brigitte', warrox: 'Warrox' };
   const LIVES = 3;
   const FEET = 0.86; // height of the feet in a cell
 
@@ -39,7 +40,7 @@
 
   window.pestEnd = (how) => end?.(how);
 
-  window.pest = async ({ id, kind = 'pigeon' }) => {
+  window.pest = async ({ id, kind = 'pigeon', author }) => {
     const { size: SIZE, clips: CLIPS, bits: BITS, walk: WALK, flee: FLEE, stride } = KINDS[kind];
     const flies = kind === 'pigeon';
     const drives = kind === 'warrox';
@@ -82,6 +83,12 @@
     const ctx = canvas.getContext('2d')!;
     const shadow = el('div', 'shadow');
     stage.append(shadow, canvas);
+    if (author) {
+      const from = el('div', 'from');
+      if (author.avatar) from.append(Object.assign(new Image(), { src: author.avatar, alt: '' }));
+      from.append(`${NAMES[kind]} envoyé${kind === 'brigitte' ? 'e' : ''} par ${author.name}`);
+      stage.prepend(from); // behind the pest
+    }
     const drawCell = (c: CanvasRenderingContext2D, i: number, size: number) => {
       c.clearRect(0, 0, size, size);
       c.drawImage(sheet, (i % COLS) * CELL, Math.floor(i / COLS) * CELL, CELL, CELL, 0, 0, size, size);

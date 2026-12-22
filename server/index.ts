@@ -52,7 +52,7 @@ const server = http.createServer((req, res) => {
     try {
       if (pathname === '/bundle') return res.end(`told ${publishBundle(body)} app(s)\n`);
       const meme = JSON.parse(body);
-      if (meme.pest) return res.end(`${JSON.stringify(await releasePest(String(meme.pest), meme.kind ?? 'pigeon'))}\n`); // test /nuisible without Discord
+      if (meme.pest) return res.end(`${JSON.stringify(await releasePest(String(meme.pest), meme.kind ?? 'pigeon', meme.author))}\n`); // test /nuisible without Discord
       res.end(`sent to ${broadcast({ ...meme, ...(await resolveMedia(meme.url, meme.kind)) })}\n`);
     } catch (e) {
       res.writeHead(400).end(`${(e as Error).message}\n`);
@@ -337,7 +337,7 @@ const pestPeers = (userId: string) =>
   [...(wss.clients as Set<Peer>)].filter((ws) => ws.readyState === ws.OPEN && ws.userId === userId && ws.pest);
 
 // Shows on all their devices; the first one to kill it ends it everywhere.
-function releasePest(userId: string, kind: PestKind): Promise<PestResult> {
+function releasePest(userId: string, kind: PestKind, author?: { name: string; avatar?: string }): Promise<PestResult> {
   const id = crypto.randomUUID();
   const start = Date.now();
   return new Promise((resolve) => {
@@ -350,7 +350,7 @@ function releasePest(userId: string, kind: PestKind): Promise<PestResult> {
       resolve({ how, seconds: (Date.now() - start) / 1000 });
     }
     pests.set(userId, { id, end });
-    pestPeers(userId).forEach((ws) => send(ws, { type: 'pest', id, kind }));
+    pestPeers(userId).forEach((ws) => send(ws, { type: 'pest', id, kind, author }));
   });
 }
 
@@ -443,7 +443,7 @@ if (process.env.DISCORD_TOKEN) {
           : kind === 'warrox'
             ? ['🍫', 'Warrox lâché', 'Warrox', 'Il est reparti tout seul']
             : ['🐦', 'Pigeon lâché', 'ton pigeon', 'Il est reparti tout seul'];
-      const result = releasePest(user.id, kind);
+      const result = releasePest(user.id, kind, { name: i.member.displayName, avatar: i.member.displayAvatarURL({ size: 128 }) });
       // Only the sender sees this, nothing shows in the channel. <t:…:R> is a live counter.
       await i.reply({ content: `${icon} ${released} chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…`, flags: MessageFlags.Ephemeral });
       const { how, seconds } = await result;
