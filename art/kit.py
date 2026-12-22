@@ -79,7 +79,7 @@ def tube(mat, points, radius):
         ball(mat, M(p, scale=radius))
 
 
-def blob(mat, matrices, voxel=0.028, smooth=14, at=None):
+def blob(mat, matrices, voxel=0.028, smooth=14, at=None, rest=None):
     """Spheres fused into one soft clay volume. `at` keeps object-space shading attached to that frame."""
     verts, faces = [], []
     for mx in matrices:
@@ -93,10 +93,132 @@ def blob(mat, matrices, voxel=0.028, smooth=14, at=None):
     scene.collection.objects.link(o)
     r = o.modifiers.new("r", "REMESH"); r.mode, r.voxel_size, r.use_smooth_shade = "VOXEL", voxel, True
     s = o.modifiers.new("s", "SMOOTH"); s.factor, s.iterations = 0.5, smooth
+    if rest: stick(o, matrices, rest)
     if at:
         o.matrix_world = at
     made.append(o)
     return o
+
+
+def stick(o, now, rest):
+    """Freezes a blob and gives it a "rest" position: each point follows its nearest spheres back to where
+    they sit in the rest pose, so patterns painted there stay on the clay however it moves."""
+    import numpy as np
+    bpy.context.view_layer.update()
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    o.modifiers.clear(); o.data = me
+    v = np.empty(len(me.vertices) * 3); me.vertices.foreach_get("co", v)
+    v = np.c_[v.reshape(-1, 3), np.ones(len(v) // 3)]
+    total, out = 0, 0
+    for a, b in zip(now, rest):
+        local = v @ np.array(a.inverted()).T
+        w = np.exp(-9 * np.linalg.norm(local[:, :3], axis=1))[:, None]
+        out, total = out + w * (local @ np.array(b).T)[:, :3], total + w
+    me.attributes.new("rest", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", (out / total).ravel())
+
+
+class Nodes:
+    """Tiny helper to mix painted zones into a material's colour."""
+
+    def __init__(self, name, base, rough=0.55, rest=False):
+        self.m = material(name, base, rough, 0.12)
+        self.nt = self.m.node_tree
+        self.bsdf = self.nt.nodes["Principled BSDF"]
+        self.coord = self.nt.nodes.new("ShaderNodeTexCoord")
+        self.object = self.coord.outputs["Object"]
+        if rest:  # meshes that bend carry their unbent positions, so the pattern sticks to them
+            n = self.nt.nodes.new("ShaderNodeAttribute"); n.attribute_name = "rest"
+            self.object = n.outputs["Vector"]
+        rgb = self.nt.nodes.new("ShaderNodeRGB"); rgb.outputs[0].default_value = srgb(base)
+        self.color = rgb.outputs[0]
+
+    def math(self, op, a, b=0.0, c=None):
+        n = self.nt.nodes.new("ShaderNodeMath"); n.operation = op
+        for i, v in enumerate((a, b) if c is None else (a, b, c)):
+            if isinstance(v, (int, float)): n.inputs[i].default_value = v
+            else: self.nt.links.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    def smooth(self, v, lo, hi):
+        n = self.nt.nodes.new("ShaderNodeMapRange"); n.interpolation_type = "SMOOTHSTEP"
+        self.nt.links.new(v, n.inputs["Value"])
+        n.inputs["From Min"].default_value, n.inputs["From Max"].default_value = lo, hi
+        return n.outputs[0]
+
+    def noise(self, scale, detail=0.0):
+        n = self.nt.nodes.new("ShaderNodeTexNoise")
+        n.inputs["Scale"].default_value, n.inputs["Detail"].default_value = scale, detail
+        self.nt.links.new(self.object, n.inputs["Vector"])
+        return n.outputs[0]
+
+    def axis(self, i, out="Object"):
+        n = self.nt.nodes.new("ShaderNodeSeparateXYZ")
+        self.nt.links.new(self.object if out == "Object" else self.coord.outputs[out], n.inputs[0])
+        return n.outputs[i]
+
+    def spot(self, center, size, edge=0.5):
+        """1 inside an ellipsoid zone, fading to 0 at its border."""
+        d = None
+        for i in range(3):
+            t = self.math("DIVIDE", self.math("SUBTRACT", self.axis(i), center[i]), size[i])
+            t = self.math("MULTIPLY", t, t)
+            d = t if d is None else self.math("ADD", d, t)
+        return self.math("SUBTRACT", 1.0, self.smooth(self.math("SQRT", d), edge, 1.0))
+
+    def paint(self, mask, color, strength=1.0):
+        n = self.nt.nodes.new("ShaderNodeMix"); n.data_type = "RGBA"
+        self.nt.links.new(self.math("MULTIPLY", mask, strength), n.inputs["Factor"])
+        self.nt.links.new(self.color, n.inputs[6])
+        n.inputs[7].default_value = srgb(color)
+        self.color = n.outputs[2]
+        return self
+
+    def done(self):
+        self.nt.links.new(self.color, self.bsdf.inputs["Base Color"])
+        return self.m
+
+
+def keep_rest(me, points):
+    me.attributes.new("rest", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", [c for p in points for c in p])
+
+
+def limb(mat, points, radii, at=None, side=Vector((0, 1, 0)), seed=0.0):
+    """A soft tapered tube through the points, with UVs around and along it."""
+    P = [Vector(p) for p in points]
+    path = []
+    for i in range(len(P) - 1):
+        a, b, c, e = P[max(i - 1, 0)], P[i], P[i + 1], P[min(i + 2, len(P) - 1)]
+        for j in range(10):
+            t = j / 10
+            pos = 0.5 * ((2 * b) + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - a - 3 * c + e) * t ** 3)
+            path.append((pos, radii[i] + (radii[i + 1] - radii[i]) * (t * t * (3 - 2 * t))))
+    path.append((P[-1], radii[-1]))
+    N, verts, faces, uvs = 28, [], [], []
+    for i, (p, r) in enumerate(path):
+        d = (path[min(i + 1, len(path) - 1)][0] - path[max(i - 1, 0)][0]).normalized()
+        x = side.cross(d).normalized(); y = d.cross(x)
+        verts += [p + (x * cos(2 * pi * j / N) + y * sin(2 * pi * j / N)) * r for j in range(N)]
+    L = len(path)
+    for i in range(L - 1):
+        for j in range(N):
+            k = (j + 1) % N
+            faces.append((i * N + j, i * N + k, (i + 1) * N + k, (i + 1) * N + j))
+            uvs += [(j / N, i / L), ((j + 1) / N, i / L), ((j + 1) / N, (i + 1) / L), (j / N, (i + 1) / L)]
+    me = bpy.data.meshes.new("limb"); me.from_pydata(verts, [], faces)
+    keep_rest(me, [(0.17 * cos(2 * pi * j / N), 0.17 * sin(2 * pi * j / N), 0.75 * i / L + seed) for i in range(L) for j in range(N)])
+    layer = me.uv_layers.new()
+    for i, c in enumerate(uvs): layer.data[i].uv = c
+    for p in me.polygons: p.use_smooth = True
+    me.materials.append(mat)
+    o = bpy.data.objects.new("limb", me)
+    if at: o.matrix_world = at
+    scene.collection.objects.link(o); made.append(o)
+    return o
+
+
+def ease(t):
+    t = min(1, max(0, t))
+    return t * t * (3 - 2 * t)
 
 
 def light(kind, loc, energy, size, color):

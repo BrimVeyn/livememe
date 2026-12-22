@@ -18,67 +18,6 @@ SKIN = material("skin", "F2B98C", 0.55, 0.15)
 SKIN_HEX = "F2B98C"
 
 
-class Nodes:
-    """Tiny helper to mix painted zones into a material's colour."""
-
-    def __init__(self, name, base, rough=0.55, rest=False):
-        self.m = material(name, base, rough, 0.12)
-        self.nt = self.m.node_tree
-        self.bsdf = self.nt.nodes["Principled BSDF"]
-        self.coord = self.nt.nodes.new("ShaderNodeTexCoord")
-        self.object = self.coord.outputs["Object"]
-        if rest:  # meshes that bend carry their unbent positions, so the pattern sticks to them
-            n = self.nt.nodes.new("ShaderNodeAttribute"); n.attribute_name = "rest"
-            self.object = n.outputs["Vector"]
-        rgb = self.nt.nodes.new("ShaderNodeRGB"); rgb.outputs[0].default_value = srgb(base)
-        self.color = rgb.outputs[0]
-
-    def math(self, op, a, b=0.0, c=None):
-        n = self.nt.nodes.new("ShaderNodeMath"); n.operation = op
-        for i, v in enumerate((a, b) if c is None else (a, b, c)):
-            if isinstance(v, (int, float)): n.inputs[i].default_value = v
-            else: self.nt.links.new(v, n.inputs[i])
-        return n.outputs[0]
-
-    def smooth(self, v, lo, hi):
-        n = self.nt.nodes.new("ShaderNodeMapRange"); n.interpolation_type = "SMOOTHSTEP"
-        self.nt.links.new(v, n.inputs["Value"])
-        n.inputs["From Min"].default_value, n.inputs["From Max"].default_value = lo, hi
-        return n.outputs[0]
-
-    def noise(self, scale, detail=0.0):
-        n = self.nt.nodes.new("ShaderNodeTexNoise")
-        n.inputs["Scale"].default_value, n.inputs["Detail"].default_value = scale, detail
-        self.nt.links.new(self.object, n.inputs["Vector"])
-        return n.outputs[0]
-
-    def axis(self, i, out="Object"):
-        n = self.nt.nodes.new("ShaderNodeSeparateXYZ")
-        self.nt.links.new(self.coord.outputs[out], n.inputs[0])
-        return n.outputs[i]
-
-    def spot(self, center, size, edge=0.5):
-        """1 inside an ellipsoid zone, fading to 0 at its border."""
-        d = None
-        for i in range(3):
-            t = self.math("DIVIDE", self.math("SUBTRACT", self.axis(i), center[i]), size[i])
-            t = self.math("MULTIPLY", t, t)
-            d = t if d is None else self.math("ADD", d, t)
-        return self.math("SUBTRACT", 1.0, self.smooth(self.math("SQRT", d), edge, 1.0))
-
-    def paint(self, mask, color, strength=1.0):
-        n = self.nt.nodes.new("ShaderNodeMix"); n.data_type = "RGBA"
-        self.nt.links.new(self.math("MULTIPLY", mask, strength), n.inputs["Factor"])
-        self.nt.links.new(self.color, n.inputs[6])
-        n.inputs[7].default_value = srgb(color)
-        self.color = n.outputs[2]
-        return self
-
-    def done(self):
-        self.nt.links.new(self.color, self.bsdf.inputs["Base Color"])
-        return self.m
-
-
 # Face, painted in head space: stubble, blush, smeared lipstick, eyeshadow.
 f = Nodes("face", SKIN_HEX)
 low = f.math("SUBTRACT", 1.0, f.smooth(f.axis(2), -0.34, -0.12))
@@ -103,9 +42,6 @@ def sequins(name, rest):
 DRESS, SKIRT = sequins("dress", False), sequins("skirt", True)
 
 
-def keep_rest(me, points):
-    me.attributes.new("rest", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", [c for p in points for c in p])
-
 # Fishnet stockings, with holes, from the limb's own UVs.
 n = Nodes("fishnet", SKIN_HEX, rest=True)
 u, w = n.axis(0, "UV"), n.axis(1, "UV")
@@ -118,42 +54,11 @@ holes = n.math("SUBTRACT", 1.0, n.smooth(n.noise(5.0), 0.60, 0.62))
 n.paint(n.math("MULTIPLY", net, holes), "17152B")
 FISHNET = n.done()
 
+LATEX = material("latex", "FFC4DA", 0.16, 0.35)
+FOIL = material("foil", "F0407E", 0.27, 0)
+FOIL.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = 0.55
 EMBER = bpy.data.materials.new("ember"); EMBER.use_nodes = True
 EMBER.node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value = srgb("FF5A1F")
-
-
-def limb(mat, points, radii, at=None, side=Vector((0, 1, 0)), seed=0.0):
-    """A soft tapered tube through the points, with UVs around and along it."""
-    P = [Vector(p) for p in points]
-    path = []
-    for i in range(len(P) - 1):
-        a, b, c, e = P[max(i - 1, 0)], P[i], P[i + 1], P[min(i + 2, len(P) - 1)]
-        for j in range(10):
-            t = j / 10
-            pos = 0.5 * ((2 * b) + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - a - 3 * c + e) * t ** 3)
-            path.append((pos, radii[i] + (radii[i + 1] - radii[i]) * (t * t * (3 - 2 * t))))
-    path.append((P[-1], radii[-1]))
-    N, verts, faces, uvs = 28, [], [], []
-    for i, (p, r) in enumerate(path):
-        d = (path[min(i + 1, len(path) - 1)][0] - path[max(i - 1, 0)][0]).normalized()
-        x = side.cross(d).normalized(); y = d.cross(x)
-        verts += [p + (x * cos(2 * pi * j / N) + y * sin(2 * pi * j / N)) * r for j in range(N)]
-    L = len(path)
-    for i in range(L - 1):
-        for j in range(N):
-            k = (j + 1) % N
-            faces.append((i * N + j, i * N + k, (i + 1) * N + k, (i + 1) * N + j))
-            uvs += [(j / N, i / L), ((j + 1) / N, i / L), ((j + 1) / N, (i + 1) / L), (j / N, (i + 1) / L)]
-    me = bpy.data.meshes.new("limb"); me.from_pydata(verts, [], faces)
-    keep_rest(me, [(0.17 * cos(2 * pi * j / N), 0.17 * sin(2 * pi * j / N), 0.75 * i / L + seed) for i in range(L) for j in range(N)])
-    layer = me.uv_layers.new()
-    for i, c in enumerate(uvs): layer.data[i].uv = c
-    for p in me.polygons: p.use_smooth = True
-    me.materials.append(mat)
-    o = bpy.data.objects.new("limb", me)
-    if at: o.matrix_world = at
-    scene.collection.objects.link(o); made.append(o)
-    return o
 
 
 def skirt(at, sway):
@@ -190,9 +95,40 @@ def cigarette(at, glow):
     ball(FILTER, at @ M(scale=(0.008, 0.026, 0.026)))
 
 
-def ease(t):
-    t = min(1, max(0, t))
-    return t * t * (3 - 2 * t)
+def condom(at):
+    """A sealed foil sachet facing +Z, 2 wide: pillow, ring pressed through, crimped ends. pest.ts varies its colour."""
+    N, verts, faces, pale = 240, [], [], []
+    for i in range(N + 1):
+        for j in range(N + 1):
+            u, v = 2 * i / N - 1, 2 * j / N - 1
+            r = (u * u + v * v) ** 0.5
+            seal = ease((abs(u) - 0.76) / 0.06)  # flat ribbed strips at both ends
+            z = 0.20 * max(0, (1 - (u / 0.80) ** 4) * (1 - v ** 4)) ** 0.6 * (1 - seal)
+            z += 0.13 * max(0, 1 - ((r - 0.50) / 0.13) ** 2) ** 0.5 if abs(r - 0.50) < 0.13 else 0
+            z += 0.10 * max(0, 1 - (r / 0.15) ** 2) ** 0.5 if r < 0.15 else 0
+            z += seal * 0.022 * sin(abs(u) * 130)
+            notch = 0.035 * abs((v * 9) % 2 - 1) * ease((abs(u) - 0.9) / 0.1)
+            verts.append((u - (notch if u > 0 else -notch), v * 0.94, z))
+    for i in range(N):
+        for j in range(N):
+            a = i * (N + 1) + j
+            faces.append((a, a + N + 1, a + N + 2, a + 1))
+            r = ((2 * (i + 0.5) / N - 1) ** 2 + (2 * (j + 0.5) / N - 1) ** 2) ** 0.5
+            pale.append(int(abs(r - 0.50) < 0.125 or r < 0.145))
+    me = bpy.data.meshes.new("condom"); me.from_pydata(verts, [], faces)
+    for p in me.polygons: p.use_smooth = True
+    me.materials.append(FOIL); me.materials.append(LATEX)
+    me.polygons.foreach_set("material_index", pale)
+    o = bpy.data.objects.new("condom", me); o.matrix_world = at
+    scene.collection.objects.link(o); made.append(o)
+    m = o.modifiers.new("t", "SOLIDIFY"); m.thickness = 0.05
+
+
+def rolled(at):
+    """Out of its sachet, still rolled up: thick rim, thin skin, the little reservoir in the middle."""
+    ring = lambda r, z, t: [at @ M((r * cos(2 * pi * j / 60), r * sin(2 * pi * j / 60), z), scale=t) for j in range(60)]
+    blob(LATEX, ring(0.80, 0, 0.17) + ring(0.60, 0.05, 0.10) + [at @ M(scale=(0.70, 0.70, 0.07)), at @ M((0, 0, 0.12), scale=(0.24, 0.24, 0.16))]
+         + [at @ M((0, 0, 0.14 + 0.07 * j), scale=0.165) for j in range(6)], 0.022, 5)
 
 
 YAW = -26  # standing: turned towards us
@@ -260,6 +196,11 @@ def pose(clip, k):
 def build(clip, k):
     if clip == "butt":
         cigarette(M((-0.75, 0, 1.28), (0, -25, YAW), 4.2), 1.0)
+        return
+    if clip in ("condom", "rolled"):
+        face = (scene.camera.location - Vector((0, 0, 1.28))).normalized().to_track_quat("Z", "Y").to_matrix().to_4x4()
+        if clip == "condom": condom(Matrix.Translation((-0.08, 0, 1.28)) @ face @ M(rot=(-16, 20, 14), scale=1.2))
+        else: rolled(Matrix.Translation((-0.08, 0, 1.18)) @ face @ M(rot=(-48, 14, 0), scale=1.1))
         return
     dead = clip == "dead"
     p_ = pose(clip, k)
@@ -422,4 +363,4 @@ def build(clip, k):
         print("MOUTH", round(c.x, 3), round(1 - c.y, 3))
 
 
-render({"walk": 24, "stop": 8, "run": 16, "smoke": 48, "dead": 1, "butt": 1}, build)
+render({"walk": 24, "stop": 8, "run": 16, "smoke": 48, "dead": 1, "butt": 1, "condom": 1, "rolled": 1}, build)

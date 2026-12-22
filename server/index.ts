@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
-import { Client, escapeMarkdown, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder, type Guild } from 'discord.js';
+import { Client, escapeMarkdown, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder, type ChatInputCommandInteraction, type Guild } from 'discord.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 
 const PORT = Number(process.env.PORT || 3210);
@@ -328,7 +328,8 @@ function deliver(msg: string, guild?: Guild | null) {
 // --- /nuisible: a pest on one person's screen until they kill it --------------------
 
 const PEST_MS = 60_000; // then it leaves by itself, e.g. when a game holds the mouse
-type PestKind = 'pigeon' | 'brigitte';
+const PEST_KINDS = ['pigeon', 'brigitte', 'warrox'] as const;
+type PestKind = (typeof PEST_KINDS)[number];
 type PestResult = { how: 'killed' | 'skipped' | 'timeout'; seconds: number };
 const pests = new Map<string, { id: string; end: (how: PestResult['how']) => void }>(); // by target
 
@@ -380,7 +381,7 @@ if (process.env.DISCORD_TOKEN) {
     .setDescription("Lâche un nuisible sur l'écran de quelqu'un en vocal")
     .addUserOption((o) => o.setName('cible').setDescription('La victime').setRequired(true))
     .addStringOption((o) =>
-      o.setName('qui').setDescription('Au hasard si tu ne choisis pas').addChoices({ name: 'Pigeon', value: 'pigeon' }, { name: 'Brigitte', value: 'brigitte' }),
+      o.setName('qui').setDescription('Au hasard si tu ne choisis pas').addChoices({ name: 'Pigeon', value: 'pigeon' }, { name: 'Brigitte', value: 'brigitte' }, { name: 'Warrox', value: 'warrox' }),
     );
 
   const bot = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
@@ -397,8 +398,7 @@ if (process.env.DISCORD_TOKEN) {
   bot.on(Events.GuildCreate, register);
 
   // Rule: every reply is Ephemeral. The bot never posts anything the whole channel can see.
-  bot.on(Events.InteractionCreate, async (i) => {
-    if (!i.isChatInputCommand()) return;
+  const handle = async (i: ChatInputCommandInteraction) => {
     if (i.commandName === 'lier') {
       const ok = link(i.options.getString('code', true).trim(), i.user.id);
       await i.reply({
@@ -436,11 +436,13 @@ if (process.env.DISCORD_TOKEN) {
         await i.reply({ content: no, flags: MessageFlags.Ephemeral });
         return;
       }
-      const kind = (i.options.getString('qui') ?? (Math.random() < 0.5 ? 'pigeon' : 'brigitte')) as PestKind;
+      const kind = (i.options.getString('qui') ?? PEST_KINDS[Math.floor(Math.random() * PEST_KINDS.length)]) as PestKind;
       const [icon, released, yours, left] =
         kind === 'brigitte'
           ? ['🚬', 'Brigitte lâchée', 'Brigitte', 'Elle est repartie toute seule']
-          : ['🐦', 'Pigeon lâché', 'ton pigeon', 'Il est reparti tout seul'];
+          : kind === 'warrox'
+            ? ['🍫', 'Warrox lâché', 'Warrox', 'Il est reparti tout seul']
+            : ['🐦', 'Pigeon lâché', 'ton pigeon', 'Il est reparti tout seul'];
       const result = releasePest(user.id, kind);
       // Only the sender sees this, nothing shows in the channel. <t:…:R> is a live counter.
       await i.reply({ content: `${icon} ${released} chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…`, flags: MessageFlags.Ephemeral });
@@ -478,6 +480,12 @@ if (process.env.DISCORD_TOKEN) {
     } catch (e) {
       await i.editReply(`Pas envoyé : ${(e as Error).message}`);
     }
+  };
+  bot.on(Events.InteractionCreate, async (i) => {
+    if (!i.isChatInputCommand()) return;
+    await handle(i);
+    // Replies clean up after themselves, 60 s after their final text. Already dismissed by hand: nothing to do.
+    if (i.replied || i.deferred) setTimeout(() => i.deleteReply().catch(() => {}), 60_000);
   });
 
   bot.login(process.env.DISCORD_TOKEN);

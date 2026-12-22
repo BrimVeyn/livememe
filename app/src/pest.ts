@@ -1,26 +1,33 @@
 // /nuisible: a pest lives on the target's screen until they click it LIVES times.
-// The pigeon walks and flies; Brigitte only walks, and stops for a smoke.
+// The pigeon walks and flies; Brigitte only walks, and stops for a smoke; Warrox drives and eats.
 // The overlay stays click-through: main only catches the mouse while it is over the pest (pestApi.hover).
 {
   // Layout of <kind>.webp, see art/build.sh. Clips are [first frame, count, fps].
   const CELL = 384;
   const COLS = 8;
-  type Clip = 'walk' | 'idle' | 'fly' | 'dead' | 'stop';
+  type Clip = 'walk' | 'idle' | 'fly' | 'dead' | 'stop' | 'open';
   interface Kind {
     size: number; // px on screen for a cell
-    clips: Record<Exclude<Clip, 'stop'>, [number, number, number]> & { stop?: [number, number, number] };
+    clips: Record<Exclude<Clip, 'stop' | 'open'>, [number, number, number]> & { stop?: [number, number, number]; open?: [number, number, number] };
     stride?: number; // px covered by one walk cycle: legs are whole cycles, so she always stops feet together
-    bit: number; // frame that bursts out when hit
+    bits: number[]; // frames that burst out when hit, in turn
     walk: number; // px/s, matches the stride so the feet don't slide
     flee: number;
   }
   const KINDS: Record<PestKind, Kind> = {
-    pigeon: { size: 210, clips: { walk: [0, 16, 26], idle: [16, 24, 12], fly: [40, 12, 26], dead: [52, 1, 1] }, bit: 53, walk: 86, flee: 1000 },
+    pigeon: { size: 210, clips: { walk: [0, 16, 26], idle: [16, 24, 12], fly: [40, 12, 26], dead: [52, 1, 1] }, bits: [53], walk: 86, flee: 1000 },
     // No flight: 'fly' is a panicked run. 'idle' is the cigarette. 'stop' goes from walking to standing, and backwards to set off.
-    brigitte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 40], idle: [48, 48, 15], dead: [96, 1, 1] }, bit: 97, stride: 83.4, walk: 90.4, flee: 345 },
+    brigitte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 40], idle: [48, 48, 15], dead: [96, 1, 1] }, bits: [97, 98, 97, 99, 98], stride: 83.4, walk: 90.4, flee: 345 },
+    // 'fly' is fleeing without his jar, 'open' getting the next one out of his pocket.
+    warrox: { size: 300, clips: { walk: [0, 24, 26], idle: [24, 48, 15], fly: [72, 12, 20], open: [84, 40, 18], dead: [124, 1, 1] }, bits: [126], walk: 80, flee: 300 },
   };
   const STOP_AT = 0.3; // point of the walk cycle where 'stop' takes over, see STOP in art/brigitte.py
   const MOUTH = { x: 0.6, y: 0.34 }; // Brigitte's, in her cell
+  const CONDOM = 98; // Brigitte's sachets, each its own colour; the next frame is one unwrapped
+  const JAR = 125; // Warrox's, then its lid and its gold seal
+  const LID = 127;
+  const SEAL = 128;
+  const SLAP = 0.62; // point of 'open' where the lid flies off, see art/warrox.py
   const LIVES = 3;
   const FEET = 0.86; // height of the feet in a cell
 
@@ -33,8 +40,9 @@
   window.pestEnd = (how) => end?.(how);
 
   window.pest = async ({ id, kind = 'pigeon' }) => {
-    const { size: SIZE, clips: CLIPS, bit: BIT, walk: WALK, flee: FLEE, stride } = KINDS[kind];
+    const { size: SIZE, clips: CLIPS, bits: BITS, walk: WALK, flee: FLEE, stride } = KINDS[kind];
     const flies = kind === 'pigeon';
+    const drives = kind === 'warrox';
     end?.(); // at most one pigeon: a leaving one is dropped by the second call
     end?.();
     const sheet = new Image();
@@ -62,7 +70,7 @@
       // Time is up: it flies away, out of reach.
       leaving = true;
       lives = 0;
-      go(performance.now(), { x: x > innerWidth / 2 ? innerWidth + SIZE : -SIZE, y: flies ? -20 : y }, true, FLEE * 0.7);
+      go(performance.now(), { x: x > innerWidth / 2 ? innerWidth + SIZE : -SIZE, y: flies ? -20 : y }, !drives, FLEE * 0.7);
     };
     end = stop;
 
@@ -79,6 +87,7 @@
       c.drawImage(sheet, (i % COLS) * CELL, Math.floor(i / COLS) * CELL, CELL, CELL, 0, 0, size, size);
     };
 
+    const OPEN_MS = CLIPS.open ? (CLIPS.open[1] / CLIPS.open[2]) * 1000 : 0;
     const STOP_MS = CLIPS.stop ? (CLIPS.stop[1] / CLIPS.stop[2]) * 1000 : 0;
 
     // --- State: x, y are where the feet stand ---
@@ -101,6 +110,7 @@
     let leaving = false;
     let mouse = { x: -1e4, y: -1e4 };
     let hovering = false;
+    let hasJar = drives;
 
     const setClip = (c: Clip, now: number) => {
       if (clip === c) return;
@@ -130,6 +140,7 @@
       // Far side of the screen from where it was hit.
       const dest = spot();
       dest.x = x > innerWidth / 2 ? rand(SIZE * 0.6, innerWidth * 0.35) : rand(innerWidth * 0.65, innerWidth - SIZE * 0.6);
+      if (drives) dest.x = x + (x > innerWidth / 2 ? -1 : 1) * rand(260, 420); // not far: he is not fast
       if (!flies) dest.y = Math.min(innerHeight - 12, Math.max(SIZE, y + rand(-60, 60)));
       go(now, dest, true, FLEE);
     };
@@ -147,6 +158,8 @@
       const now = performance.now();
       lives--;
       feathers(lives ? 5 : 14);
+      if (hasJar) piece(JAR, 74, 0.5);
+      hasJar = false;
       if (lives) {
         squawk();
         flee(now);
@@ -162,25 +175,32 @@
 
     const feathers = (n: number) => {
       for (let i = 0; i < n; i++) {
-        const f = el<HTMLCanvasElement>('canvas', 'feather');
-        f.width = f.height = 96;
-        drawCell(f.getContext('2d')!, BIT, 96);
-        const cx = x - 24;
-        const cy = y - lift - SIZE * 0.55;
-        const dx = rand(-130, 130);
-        const up = rand(30, 130);
-        const r = rand(0, 360);
-        stage.append(f);
-        f.animate(
-          [
-            { transform: `translate(${cx}px, ${cy}px) rotate(${r}deg) scale(.5)`, opacity: 1, easing: 'ease-out' },
-            { transform: `translate(${cx + dx}px, ${cy - up}px) rotate(${r + 90}deg) scale(1)`, opacity: 1, offset: 0.25, easing: 'ease-in-out' },
-            { transform: `translate(${cx + dx * 0.6}px, ${cy + 60}px) rotate(${r - 30}deg) scale(1)`, opacity: 1, offset: 0.65, easing: 'ease-in-out' },
-            { transform: `translate(${cx + dx * 1.3}px, ${cy + 200}px) rotate(${r + 60}deg) scale(1)`, opacity: 0 },
-          ],
-          { duration: rand(1300, 2100) },
-        ).onfinish = () => f.remove();
+        const bit = BITS[i % BITS.length];
+        piece(bit, drives ? rand(22, 44) : kind === 'brigitte' && bit >= CONDOM ? 46 : 0);
       }
+    };
+    // One frame of the sheet thrown out of the pest. `size` in px, 0 for the stylesheet's. `high` is how far up it starts, in cells.
+    const piece = (bit: number, size = 0, high = 0.55) => {
+      const f = el<HTMLCanvasElement>('canvas', 'feather');
+      f.width = f.height = size ? Math.max(96, size * 2) : 96;
+      if (size) f.style.width = f.style.height = `${size}px`;
+      drawCell(f.getContext('2d')!, bit, f.width);
+      if (kind === 'brigitte' && bit === CONDOM) f.style.filter = `hue-rotate(${rand(0, 360)}deg)`;
+      const cx = x - 24;
+      const cy = y - lift - SIZE * high;
+      const dx = rand(-130, 130);
+      const up = rand(30, 130);
+      const r = drives && bit !== BITS[0] ? 0 : rand(0, 360);
+      stage.append(f);
+      f.animate(
+        [
+          { transform: `translate(${cx}px, ${cy}px) rotate(${r}deg) scale(.5)`, opacity: 1, easing: 'ease-out' },
+          { transform: `translate(${cx + dx}px, ${cy - up}px) rotate(${r + 90}deg) scale(1)`, opacity: 1, offset: 0.25, easing: 'ease-in-out' },
+          { transform: `translate(${cx + dx * 0.6}px, ${cy + 60}px) rotate(${r - 30}deg) scale(1)`, opacity: 1, offset: 0.65, easing: 'ease-in-out' },
+          { transform: `translate(${cx + dx * 1.3}px, ${cy + 200}px) rotate(${r + 60}deg) scale(1)`, opacity: 0 },
+        ],
+        { duration: flies ? rand(1300, 2100) : drives ? rand(2000, 2800) : rand(3200, 4600) },
+      ).onfinish = () => f.remove();
     };
 
     // --- Sound: synthesized, no files ---
@@ -222,13 +242,40 @@
         tone(at + 15, 90, 480, 180, 0.12, 60);
       }
     };
+    const pop = () => {
+      tone(0, 50, 180, 90, 0.5);
+      tone(45, 110, 420, 1250, 0.4);
+    };
+    const munch = () => {
+      for (const at of [0, 190, 380]) tone(at, 120, 170, 120, 0.2, 40);
+    };
     const squawk = (last = false) => {
+      if (drives) {
+        // Two honks and a groan.
+        for (const at of [0, 170]) tone(at, 130, 470, 465, 0.3);
+        return tone(330, last ? 900 : 300, 210, last ? 60 : 130, 0.4, 12);
+      }
       if (!flies) {
         tone(0, 160, 240, 330, 0.35, 18);
         return tone(160, last ? 900 : 260, 330, last ? 70 : 190, 0.35, 14);
       }
       tone(0, 110, 620, 880, 0.3);
       tone(110, last ? 750 : 160, 820, last ? 110 : 480, 0.3, 30);
+    };
+
+    // --- Warrox's meal: munches at both licks, see 'eat' in art/warrox.py ---
+    let munched = 0;
+    const eat = (now: number) => {
+      const half = Math.floor(((now - clipStart) / SMOKE_MS) * 2 + 0.4);
+      if (half > munched) munch();
+      munched = half;
+    };
+    const unwrap = (now: number) => {
+      if (hasJar || now - clipStart < OPEN_MS * SLAP) return;
+      hasJar = true;
+      pop();
+      piece(LID, 46, 0.62);
+      piece(SEAL, 40, 0.62);
     };
 
     // --- Brigitte's smoke: the clip blows from 56 % to 88 % of each cycle ---
@@ -271,9 +318,11 @@
         y = from.y - 420 * t + 1100 * t * t;
         const tip = Math.min(1, t / 0.45);
         spin = (faceRight ? 1 : -1) * (180 * tip * tip * (3 - 2 * tip) + Math.sin(t * 14) * 6 * tip);
-        if (y - SIZE > innerHeight) return finish();
+        if (y - SIZE > innerHeight && !stage.querySelector('.feather')) return finish(); // lets the last pieces float down
       } else if (idleUntil) {
         if (now > idleUntil) wander(now);
+        else if (clip === 'open') unwrap(now);
+        else if (drives) eat(now);
         else if (!flies) smoke(now);
       } else {
         const t = Math.min(1, Math.max(0, (now - legStart) / legMs));
@@ -282,7 +331,11 @@
         y = from.y + (to.y - from.y) * e;
         lift = flies && clip === 'fly' ? Math.sin(Math.PI * t) * 110 : 0;
         if (t === 1 && leaving) return finish();
-        if (t === 1) {
+        if (t === 1 && drives && !hasJar) {
+          setClip('open', now);
+          idleUntil = now + OPEN_MS;
+        } else if (t === 1) {
+          munched = 0;
           setClip('idle', now);
           idleUntil = now + (flies ? rand(1100, 2600) : STOP_MS + SMOKE_MS * (Math.random() < 0.6 ? 1 : 2));
           if (!flies) clipStart = now + STOP_MS;
@@ -324,7 +377,7 @@
     addEventListener('mousedown', onDown);
     const now = performance.now();
     clipStart = now;
-    // Brigitte just strolls in.
+    // The others just stroll in.
     if (flies) go(now, { x: innerWidth * rand(0.3, 0.7), y: innerHeight * rand(0.5, 0.85) }, true, 620);
     else go(now, { x: fromLeft ? SIZE * 0.8 : innerWidth - SIZE * 0.8, y }, false, WALK);
     raf = requestAnimationFrame(tick);
