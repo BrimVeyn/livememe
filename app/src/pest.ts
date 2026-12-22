@@ -9,12 +9,15 @@
   interface Kind {
     size: number; // px on screen for a cell
     clips: Record<Exclude<Clip, 'stop' | 'open'>, [number, number, number]> & { stop?: [number, number, number]; open?: [number, number, number] };
+    impact?: [number, number, number]; // first cell, frame count, fps. Each frame spans two cells.
     stride?: number; // px covered by one walk cycle: legs are whole cycles, so she always stops feet together
     bits: number[]; // frames that burst out when hit, in turn
     walk: number; // px/s, matches the stride so the feet don't slide
     flee: number;
   }
   const KINDS: Record<PestKind, Kind> = {
+    // art/build-gadget.sh packs walk, stop, idle, then the wide impact frames.
+    gadget: { size: 300, clips: { walk: [0, 24, 30], stop: [24, 8, 30], idle: [32, 48, 15], fly: [0, 24, 48], dead: [32, 1, 1] }, impact: [80, 32, 15], bits: [], stride: 67.1, walk: 67.1 * 30 / 24, flee: 67.1 * 48 / 24 },
     pigeon: { size: 210, clips: { walk: [0, 16, 26], idle: [16, 24, 12], fly: [40, 12, 26], dead: [52, 1, 1] }, bits: [53], walk: 86, flee: 1000 },
     // No flight: 'fly' is a panicked run. 'idle' is the cigarette. 'stop' goes from walking to standing, and backwards to set off.
     brigitte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 40], idle: [48, 48, 15], dead: [96, 1, 1] }, bits: [97, 98, 97, 99, 98], stride: 83.4, walk: 90.4, flee: 345 },
@@ -28,7 +31,7 @@
   const LID = 127;
   const SEAL = 128;
   const SLAP = 0.62; // point of 'open' where the lid flies off, see art/warrox.py
-  const NAMES: Record<PestKind, string> = { pigeon: 'Pigeon', brigitte: 'Brigitte', warrox: 'Warrox' };
+  const NAMES: Record<PestKind, string> = { pigeon: 'Pigeon', brigitte: 'Brigitte', warrox: 'Warrox', gadget: 'Inspecteur' };
   const LIVES = 3;
   const FEET = 0.86; // height of the feet in a cell
 
@@ -41,7 +44,7 @@
   window.pestEnd = (how) => end?.(how);
 
   window.pest = async ({ id, kind = 'pigeon', author }) => {
-    const { size: SIZE, clips: CLIPS, bits: BITS, walk: WALK, flee: FLEE, stride } = KINDS[kind];
+    const { size: SIZE, clips: CLIPS, bits: BITS, walk: WALK, flee: FLEE, stride, impact } = KINDS[kind];
     const flies = kind === 'pigeon';
     const drives = kind === 'warrox';
     end?.(); // at most one pigeon: a leaving one is dropped by the second call
@@ -69,6 +72,7 @@
       if (how && lives > 0) report(how);
       if (how || !stage.isConnected || deadAt || leaving) return finish();
       // Time is up: it flies away, out of reach.
+      hitAt = 0;
       leaving = true;
       lives = 0;
       go(performance.now(), { x: x > innerWidth / 2 ? innerWidth + SIZE : -SIZE, y: flies ? -20 : y }, !drives, FLEE * 0.7);
@@ -78,8 +82,11 @@
     // --- Sprite ---
     const canvas = el<HTMLCanvasElement>('canvas', 'bird');
     const px = Math.min(CELL, Math.round(SIZE * devicePixelRatio));
-    canvas.width = canvas.height = px;
-    canvas.style.width = canvas.style.height = `${SIZE}px`;
+    const width = impact ? 2 : 1;
+    canvas.width = width * px;
+    canvas.height = px;
+    canvas.style.height = `${SIZE}px`;
+    canvas.style.width = `${width * SIZE}px`;
     const ctx = canvas.getContext('2d')!;
     const shadow = el('div', 'shadow');
     stage.append(shadow, canvas);
@@ -113,6 +120,7 @@
     let faceRight = fromLeft;
     let lift = 0;
     let spin = 0;
+    let hitAt = 0;
     let deadAt = 0;
     let leaving = false;
     let mouse = { x: -1e4, y: -1e4 };
@@ -141,7 +149,8 @@
     const wander = (now: number) => {
       if (flies && Math.random() < 0.35) return go(now, spot(), true, 520);
       const step = rand(160, 460) * (x < innerWidth * 0.25 ? 1 : x > innerWidth * 0.75 ? -1 : Math.random() < 0.5 ? 1 : -1);
-      go(now, { x: x + step, y: Math.min(innerHeight - 12, Math.max(SIZE * 1.2, y + (flies ? rand(-40, 40) : rand(-15, 15)))) }, false, WALK);
+      const nextX = impact ? Math.max(SIZE * .6, Math.min(innerWidth - SIZE * .6, x + step)) : x + step;
+      go(now, { x: nextX, y: Math.min(innerHeight - 12, Math.max(SIZE * 1.2, y + (flies ? rand(-40, 40) : rand(-15, 15)))) }, false, WALK);
     };
     const flee = (now: number) => {
       // Far side of the screen from where it was hit.
@@ -156,7 +165,7 @@
     const over = () => {
       const dx = (mouse.x - x) / (SIZE * 0.36);
       const dy = (mouse.y - (y - lift - SIZE * 0.5)) / (SIZE * 0.46);
-      return lives > 0 && dx * dx + dy * dy < 1;
+      return !hitAt && lives > 0 && dx * dx + dy * dy < 1;
     };
     const onMove = (e: MouseEvent) => (mouse = { x: e.clientX, y: e.clientY });
     const onDown = (e: MouseEvent) => {
@@ -164,6 +173,12 @@
       if (!over()) return;
       const now = performance.now();
       lives--;
+      if (impact) {
+        hitAt = now;
+        squawk(!lives);
+        if (!lives) report('killed');
+        return;
+      }
       feathers(lives ? 5 : 14);
       if (hasJar) piece(JAR, 74, 0.5);
       hasJar = false;
@@ -257,6 +272,10 @@
       for (const at of [0, 190, 380]) tone(at, 120, 170, 120, 0.2, 40);
     };
     const squawk = (last = false) => {
+      if (impact) {
+        tone(0, 80, 180, 62, 0.3);
+        return tone(65, 380, 780, 165, 0.23, 16);
+      }
       if (drives) {
         // Two honks and a groan.
         for (const at of [0, 170]) tone(at, 130, 470, 465, 0.3);
@@ -319,6 +338,15 @@
     // --- Loop ---
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
+      if (hitAt && impact && now - hitAt >= 1000 * impact[1] / impact[2]) {
+        hitAt = 0;
+        if (lives) flee(now);
+        else {
+          setClip('dead', now);
+          deadAt = now;
+          from = { x, y };
+        }
+      }
       if (deadAt) {
         // Little hop while it tips over, then drops off the bottom of the screen head first.
         const t = (now - deadAt) / 1000;
@@ -326,11 +354,13 @@
         const tip = Math.min(1, t / 0.45);
         spin = (faceRight ? 1 : -1) * (180 * tip * tip * (3 - 2 * tip) + Math.sin(t * 14) * 6 * tip);
         if (y - SIZE > innerHeight && !stage.querySelector('.feather')) return finish(); // lets the last pieces float down
+      } else if (hitAt) {
+        // Hold position while the impact plays.
       } else if (idleUntil) {
         if (now > idleUntil) wander(now);
         else if (clip === 'open') unwrap(now);
         else if (drives) eat(now);
-        else if (!flies) smoke(now);
+        else if (kind === 'brigitte') smoke(now);
       } else {
         const t = Math.min(1, Math.max(0, (now - legStart) / legMs));
         const e = flies && clip === 'fly' ? t * t * (3 - 2 * t) : t;
@@ -353,18 +383,28 @@
 
       let frame: number;
       const wait = clip === 'idle' ? clipStart - now : legStart - now;
-      if (CLIPS.stop && (clip === 'idle' || clip === 'walk') && wait > 0) {
+      if (hitAt && impact) {
+        frame = impact[0] + 2 * Math.max(0, Math.floor((now - hitAt) * impact[2] / 1000));
+      } else if (CLIPS.stop && (clip === 'idle' || clip === 'walk') && wait > 0) {
         const [first, count] = CLIPS.stop;
         const t = Math.min(count - 1, Math.floor((wait / STOP_MS) * count));
         frame = first + (clip === 'walk' ? t : count - 1 - t);
       } else {
         const [first, count, fps] = CLIPS[clip as 'walk'];
-        const at = stride && clip === 'walk' ? ((now - legStart) / 1000) * fps + STOP_AT * count : ((now - clipStart) / 1000) * fps;
+        const at = stride && clip === 'walk' ? ((now - legStart) / 1000) * fps + (kind === 'brigitte' ? STOP_AT * count : 0) : ((now - clipStart) / 1000) * fps;
         frame = first + (Math.floor(at) % count);
       }
-      if (frame !== drawn) drawCell(ctx, (drawn = frame), px);
+      if (frame !== drawn) {
+        drawn = frame;
+        if (impact) {
+          ctx.clearRect(0, 0, canvas.width, px);
+          const cells = hitAt ? 2 : 1;
+          ctx.drawImage(sheet, (frame % COLS) * CELL, Math.floor(frame / COLS) * CELL, CELL * cells, CELL,
+            (canvas.width - cells * px) / 2, 0, cells * px, px);
+        } else drawCell(ctx, frame, px);
+      }
       const top = y - lift - SIZE * FEET;
-      canvas.style.transform = `translate(${x - SIZE / 2}px, ${top}px) rotate(${spin}deg) scaleX(${faceRight ? 1 : -1})`;
+      canvas.style.transform = `translate(${x - width * SIZE / 2}px, ${top}px) rotate(${spin}deg) scaleX(${faceRight ? 1 : -1})`;
       const far = 1 - lift / 220;
       shadow.style.transform = `translate(${x - 50}px, ${y - 11}px) scale(${far})`;
       shadow.style.opacity = deadAt ? '0' : String(0.9 * far);

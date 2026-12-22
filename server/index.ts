@@ -328,7 +328,7 @@ function deliver(msg: string, guild?: Guild | null) {
 // --- /nuisible: a pest on one person's screen until they kill it --------------------
 
 const PEST_MS = 60_000; // then it leaves by itself, e.g. when a game holds the mouse
-const PEST_KINDS = ['pigeon', 'brigitte', 'warrox'] as const;
+const PEST_KINDS = ['pigeon', 'brigitte', 'warrox', 'gadget'] as const;
 type PestKind = (typeof PEST_KINDS)[number];
 type PestResult = { how: 'killed' | 'skipped' | 'timeout'; seconds: number };
 const pests = new Map<string, { id: string; end: (how: PestResult['how']) => void }>(); // by target
@@ -381,7 +381,7 @@ if (process.env.DISCORD_TOKEN) {
     .setDescription("Lâche un nuisible sur l'écran de quelqu'un en vocal")
     .addUserOption((o) => o.setName('cible').setDescription('La victime').setRequired(true))
     .addStringOption((o) =>
-      o.setName('qui').setDescription('Au hasard si tu ne choisis pas').addChoices({ name: 'Pigeon', value: 'pigeon' }, { name: 'Brigitte', value: 'brigitte' }, { name: 'Warrox', value: 'warrox' }),
+      o.setName('qui').setDescription('Au hasard si tu ne choisis pas').addChoices({ name: 'Pigeon', value: 'pigeon' }, { name: 'Brigitte', value: 'brigitte' }, { name: 'Warrox', value: 'warrox' }, { name: 'inspecteur', value: 'gadget' }),
     );
 
   const bot = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
@@ -442,7 +442,9 @@ if (process.env.DISCORD_TOKEN) {
           ? ['🚬', 'Brigitte lâchée', 'Brigitte', 'Elle est repartie toute seule']
           : kind === 'warrox'
             ? ['🍫', 'Warrox lâché', 'Warrox', 'Il est reparti tout seul']
-            : ['🐦', 'Pigeon lâché', 'ton pigeon', 'Il est reparti tout seul'];
+            : kind === 'gadget'
+              ? ['🕵️', 'Inspecteur lâché', 'Inspecteur', 'Il est reparti tout seul']
+              : ['🐦', 'Pigeon lâché', 'ton pigeon', 'Il est reparti tout seul'];
       const result = releasePest(user.id, kind, { name: i.member.displayName, avatar: i.member.displayAvatarURL({ size: 128 }) });
       // Only the sender sees this, nothing shows in the channel. <t:…:R> is a live counter.
       await i.reply({ content: `${icon} ${released} chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…`, flags: MessageFlags.Ephemeral });
