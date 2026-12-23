@@ -12,14 +12,16 @@ WHITE = material("white", "FFFFF9")
 INK = material("ink", "151227", 0.3, 0)
 IRIS = material("iris", "37515A")
 MOUTH = material("mouth", "581C29")
-SHIRT = material("tee", "20202B")
+FLEECE = material("hoodie", "17171F", 0.74, 0)
+RIB = material("ribbing", "272733", 0.76, 0)
+CORD = material("drawstring", "D6D1C8")
 PANTS = material("jeans", "394875")
 RED = material("sneakers", "DE3542")
-BUN = material("brioche", "F19A37")
+bread = Nodes("bagel", "FFBE62", 0.4)
+bread.paint(bread.smooth(bread.axis(2), -0.07, 0.075), "CF5D13")
+bread.paint(bread.smooth(bread.noise(13), 0.32, 0.7), "FFB141", 0.46)
+CRUST = bread.done()
 SEED = material("sesame", "FFF1AD")
-MEAT = material("smashed beef", "632717")
-CHEESE = material("cheddar", "FFBE0A")
-GREEN = material("pickles", "84C737")
 POO = material("poo", "94451F", 0.38, 0.04)
 
 f = Nodes("face", "F5B789")
@@ -31,19 +33,20 @@ for side in (-1, 1):
 FACE = f.done()
 
 
-def burger(B):
-    ball(BUN, B @ M((0, 0, -0.12), scale=(0.24, 0.24, 0.065)))
-    ball(MEAT, B @ M((0, 0, -0.056), scale=(0.258, 0.255, 0.063)))
-    ball(CHEESE, B @ M(scale=(0.26, 0.25, 0.035)))
-    for i in range(4):
-        corner = B @ M(rot=(0, 0, 90 * i + 25))
-        ball(CHEESE, corner @ M((0.228, 0, -0.032), (0, 40, 0), (0.07, 0.08, 0.023)))
-        ball(GREEN, corner @ M((0.16, 0, 0.034), (0, 0, 18), (0.108, 0.102, 0.03)))
-    ball(BUN, B @ M((0, 0, 0.083), scale=(0.248, 0.248, 0.115)))
-    for i in range(12):
-        r, a = 0.075 + (i % 3) * 0.057, i * 2.4
-        ball(SEED, B @ M((r * cos(a), r * sin(a), 0.083 + 0.114 * (1 - (r / 0.25)**2)**0.5),
-                         (0, 16, i * 137), (0.023, 0.011, 0.01)))
+def bagel(B):
+    # Toasted ring with sesame seeds scattered over the crust.
+    bpy.ops.mesh.primitive_torus_add(major_radius=0.207, minor_radius=0.105, major_segments=48, minor_segments=24)
+    ring = bpy.context.object
+    ring.matrix_world = B
+    ring.data.materials.append(CRUST)
+    for face in ring.data.polygons:
+        face.use_smooth = True
+    made.append(ring)
+    for i in range(24):
+        a, b = 2.4 * i, 0.95 * sin(i * 7.2)
+        r = 0.207 + 0.105 * sin(b)
+        surface = M((r * cos(a), r * sin(a), 0.105 * cos(b)), (0, b * 180 / pi, a * 180 / pi))
+        ball(SEED, B @ surface @ M(rot=(0, 0, i * 31), scale=(0.024, 0.012, 0.009)))
 
 
 def pile():
@@ -63,12 +66,13 @@ def pile():
 def head(H, bite, panic, dead):
     blob(FACE, [M((0, 0, 0.1), scale=(0.49, 0.51, 0.51)),
                 M((0.04, 0, -0.095), scale=(0.45, 0.475, 0.403)),
-                M((0.115, 0, -0.265 - 0.035 * bite), scale=(0.325, 0.36, 0.26))], 0.021, 9, at=H)
+                M((0.18, 0, -0.285 - 0.04 * bite), scale=(0.38, 0.392, 0.25)),
+                M((0.407, 0, -0.344 - 0.073 * bite), scale=(0.237, 0.278, 0.176))], 0.021, 9, at=H)
     ball(SKIN, H @ M((0.495, 0, -0.045), scale=(0.106, 0.086, 0.09)))
     if panic or bite > 0.1:
-        ball(MOUTH, H @ M((0.455, 0, -0.222), scale=(0.053, 0.14, 0.12 if panic else bite * 0.13)))
+        ball(MOUTH, H @ M((0.539, 0, -0.222), (0, -29, 0), (0.055, 0.14, 0.114 if panic else bite * 0.125)))
     else:
-        tube(MOUTH, [H @ Vector(p) for p in ((0.44, -0.14, -0.18), (0.49, 0, -0.249), (0.44, 0.14, -0.16))], 0.018)
+        tube(MOUTH, [H @ Vector(p) for p in ((0.504, -0.14, -0.194), (0.592, -0.068, -0.242), (0.592, 0.062, -0.238), (0.492, 0.14, -0.174))], 0.018)
 
     hair = [M((-0.15, 0, 0.31), scale=(0.455, 0.535, 0.407)), M((-0.31, 0, 0.08), scale=(0.26, 0.47, 0.42))]
     for s in (-1, 1):
@@ -110,15 +114,15 @@ def head(H, bite, panic, dead):
 def build(clip, k):
     if clip == "pile":
         return pile()
-    if clip == "burger":
-        return burger(M((-0.08, 0, 1.28), (0, 8, 0), 5.6))
+    if clip == "bagel":
+        return bagel(M((-0.08, 0, 1.28), (55, 0, 43), 4.7))
     run, dead, eat = clip == "run", clip == "dead", clip == "eat"
     panic = run or dead
     motion = 1 - ease((k * 8 + 1) / 9) if clip == "stop" else int(run or clip == "walk")
     phase = k if run or clip == "walk" else 0
     swing = sin(2 * pi * phase) * motion
     bob = (0.065 if run else 0.04) * cos(4 * pi * phase) * motion
-    # Three burgers per stop. Each bite lands on frame 9 of its 18-frame cycle.
+    # Three bagels per stop. Each bite lands on frame 9 of its 18-frame cycle.
     meal = k * 3 if eat else 0
     n, t = int(meal), meal % 1
     lift = ease((t - 0.12) / 0.32) - ease((t - 0.56) / 0.38)
@@ -144,18 +148,33 @@ def build(clip, k):
         for j in range(2):
             ball(WHITE, shoe @ M((0.155 + 0.055 * j, 0, 0.077 - 0.015 * j), scale=(0.02, 0.095, 0.017)))
 
-    # The loose black tee follows the weight of the chest a fraction of a step late.
-    shirt = [M((0.065, 0, 1.075), scale=(0.517, 0.572, 0.48)), M((-0.03, 0, 1.42), scale=(0.415, 0.54, 0.395))]
+    # Oversized hoodie with a folded hood, dropped shoulders and a ribbed hem.
+    hoodie = [M((0.055, 0, 1.035), scale=(0.582, 0.646, 0.491)),
+              M((-0.035, 0, 1.383), scale=(0.511, 0.608, 0.407)),
+              M((0.025, 0, 0.823), scale=(0.587, 0.663, 0.22))]
+    ball(RIB, body @ M((0.025, 0, 0.684), scale=(0.546, 0.616, 0.125)))
+    blob(FLEECE, [M((-0.414, 0, 1.6), scale=(0.34, 0.588, 0.318)),
+                  M((-0.562, 0, 1.409), (0, 21, 0), (0.19, 0.46, 0.33))], at=body)
     for s in (-1, 1):
-        jig = motion * (0.08 if run else 0.054) * cos(4 * pi * (phase - 0.12) + 0.3 * s)
-        shirt += [M((0.357, s * 0.267, 1.43), scale=(0.242, 0.26, 0.297)),
-                  M((0.49, s * 0.27, 1.27 + jig), (0, -16, 0), (0.281, 0.29, 0.303))]
-    blob(SHIRT, shirt, 0.023, 13, at=body)
+        jig = motion * (0.068 if run else 0.046) * cos(4 * pi * (phase - 0.12) + 0.3 * s)
+        hoodie += [M((0.34, s * 0.266, 1.48), scale=(0.277, 0.302, 0.266)),
+                   M((0.516, s * 0.286, 1.407 + jig), (0, -16, 0), (0.288, 0.31, 0.276))]
+        limb(RIB, [(-0.65, 0, 1.67), (-0.416, 0.46 * s, 1.771), (-0.09, 0.492 * s, 1.734),
+                   (0.345, 0.255 * s, 1.704)], [0.118, 0.137, 0.114, 0.063], at=body, side=Vector((0, 0, 1)))
+        cord = [(0.357, 0.238 * s, 1.735), (0.607, 0.21 * s, 1.719 + jig),
+                (0.806, 0.19 * s, 1.583 + jig), (0.837, 0.176 * s + 0.036 * swing, 1.35 + jig + s * 0.046)]
+        tube(CORD, [body @ Vector(p) for p in cord], 0.017)
+        ball(RIB, body @ M(cord[-1], scale=(0.026, 0.026, 0.052)))
+    blob(FLEECE, hoodie, 0.023, 13, at=body)
+    ball(RIB, body @ M((0.536, 0, 0.927), scale=(0.122, 0.403, 0.184)))
+    for s in (-1, 1):
+        tube(FLEECE, [body @ Vector(p) for p in ((0.598, s * 0.181, 1.059),
+                      (0.64, s * 0.269, 0.936), (0.567, s * 0.366, 0.852))], 0.019)
     ball(SKIN, body @ M((0.02, 0, 1.79), scale=(0.26, 0.28, 0.208)))
-    head(body @ M((0.05, 0, 2.206 + 0.016 * cos(2 * pi * meal)), (3 * swing, 9 * bite, -20 + 15 * lift)), bite, panic, dead)
+    head(body @ M((0.05, 0, 2.206 + 0.016 * cos(2 * pi * meal)), (3 * swing, 9 * bite, -13 + 8 * lift)), bite, panic, dead)
 
-    tray = Vector((0.96, 0.6, 1.18 + 0.035 * swing))
-    near = Vector((0.31 - 0.26 * swing, -0.714, 1.1 + 0.09 * swing))
+    tray = Vector((1.012, 0.655, 1.18 + 0.035 * swing))
+    near = Vector((0.37 - 0.215 * swing, -0.808, 1.076 + 0.09 * swing))
     far = tray - Vector((0.06, 0, 0.102))
     if panic:
         near, far = [Vector((-0.17 + s * 0.48 * swing, s * 0.87, (2.12 if dead else 1.64) + s * 0.23 * swing)) for s in (-1, 1)]
@@ -164,32 +183,38 @@ def build(clip, k):
         # Pop the next order onto the tray as he sets off.
         refill = n == 2 and t >= 0.65
         for i in range(3 if refill else 3 - n):
-            pos = tray + Vector((0, 0, 0.195 + 0.299 * i))
-            scale = 0.83
+            # Balance the third bagel upright on the two lying flat.
+            tilt = 67 if i == 2 else 0
+            pos = tray + Vector((0, 0, (0.153, 0.345, 0.711)[i]))
+            scale = 0.935
             if refill:
                 grow = ease((t - 0.65 - i * 0.083) / 0.16)
                 pos.z -= 0.15 * (1 - grow)
                 scale *= grow
             elif eat and i == 2 - n:
-                pos = pos.lerp(Vector((0.61, -0.16, 1.965)), lift)
+                pos = pos.lerp(Vector((0.746, -0.179, 1.967)), lift)
                 pos.x += 0.19 * sin(lift * pi)
+                tilt += (63 - tilt) * lift
                 scale *= 1 - ease((t - 0.42) / 0.16)
                 grip = pos + Vector((0, -0.19, -0.035))
                 reach = ease(t / 0.17) - ease((t - 0.61) / 0.32)
                 near = near.lerp(grip, reach)
                 near.x += 0.37 * sin(reach * pi)
             if scale > 0.01:
-                burger(body @ M(pos, (0, -12 * lift if i == 2 - n else 0, i * 42), scale))
+                bagel(body @ M(pos, (tilt, 0, 47), scale))
     for s, hand in ((-1, near), (1, far)):
         shoulder = Vector((-0.035, s * 0.475, 1.52))
-        elbow = Vector((hand.x * 0.44 - 0.06, s * 0.767, hand.z * 0.57 + 0.355))
-        if eat:
-            elbow.x += 0.33 * lift
+        elbow = Vector((hand.x * 0.44 - (0.193 if s < 0 and not panic else 0.06), s * 0.814, hand.z * 0.57 + 0.355))
+        if eat and s < 0:
+            elbow.x += 0.438 * lift
             elbow.z += 0.15 * lift
-        limb(SKIN, [shoulder, elbow, hand], [0.153, 0.142, 0.094], at=body)
-        blob(SHIRT, [M(shoulder.lerp(elbow, u), scale=0.21 - 0.06 * u) for u in (0, 0.15, 0.30, 0.44)], 0.019, 7, at=body)
+        wrist = hand - (hand - elbow).normalized() * 0.154
+        ball(FLEECE, body @ M(shoulder, scale=0.234))
+        limb(FLEECE, [shoulder, shoulder.lerp(elbow, 0.54), elbow, elbow.lerp(wrist, 0.57), wrist],
+             [0.234, 0.247, 0.212, 0.206, 0.143], at=body)
+        ball(RIB, body @ M(wrist, scale=0.156))
         ball(SKIN, body @ M(hand, scale=(0.152, 0.123, 0.135)))
         ball(SKIN, body @ M(hand + Vector((0.05, -s * 0.076, 0.082)), scale=0.074))
 
 
-render({"walk": 24, "stop": 8, "run": 16, "eat": 54, "dead": 1, "pile": 1, "burger": 1}, build)
+render({"walk": 24, "stop": 8, "run": 16, "eat": 54, "dead": 1, "pile": 1, "bagel": 1}, build)

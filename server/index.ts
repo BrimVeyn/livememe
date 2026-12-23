@@ -333,7 +333,7 @@ const PESTS = {
   brigitte: { name: 'Brigitte', icon: '🚬', released: 'Brigitte lâchée', yours: 'Brigitte', left: 'Elle est repartie toute seule' },
   warrox: { name: 'Warrox', icon: '🍫', released: 'Warrox lâché', yours: 'Warrox', left: 'Il est reparti tout seul' },
   gadget: { name: 'inspecteur', icon: '🕵️', released: 'Inspecteur lâché', yours: 'Inspecteur', left: 'Il est reparti tout seul' },
-  crotte: { name: 'Petite crotte', icon: '💩', released: 'Petite crotte lâchée', yours: 'Petite crotte', left: 'Il est parti digérer ses trois smash burgers' },
+  crotte: { name: 'Petite crotte', icon: '💩', released: 'Petite crotte lâchée', yours: 'Petite crotte', left: 'Il est parti digérer ses trois bagels' },
 };
 type PestKind = keyof typeof PESTS;
 const PEST_KINDS = Object.keys(PESTS) as PestKind[];
@@ -471,7 +471,7 @@ if (process.env.DISCORD_TOKEN) {
       }
       const kind = (i.options.getString('qui') ?? PEST_KINDS[Math.floor(Math.random() * PEST_KINDS.length)]) as PestKind;
       const { icon, released, yours, left } = PESTS[kind];
-      const stats = kind === 'crotte' ? '\n🏋️ Sport 0/10 · Œstrogènes 999/10 · Gougouttes en roue libre · 🍔 3 smash burgers deux fois par semaine' : '';
+      const stats = kind === 'crotte' ? '\n🏋️ Sport 0/10 · Œstrogènes 999/10 · Gougouttes en roue libre · 🥯 3 bagels deux fois par semaine' : '';
       const result = releasePest(user.id, kind, author);
       // Only the sender sees this, nothing shows in the channel. <t:…:R> is a live counter.
       await i.reply({ content: `${icon} ${released} chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…${stats}`, flags: MessageFlags.Ephemeral });

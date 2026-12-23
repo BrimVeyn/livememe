@@ -15,11 +15,11 @@
     flee: number;
   }
   const PILE = 103;
-  const BURGER = 104;
+  const BAGEL = 104;
   const BUGS = ['// TODO', 'as any', 'catch {}', '!important', '@ts-ignore', 'it.skip()'];
   const KINDS: Record<PestKind, Kind> = {
-    // Three smash burgers per idle clip, one every 18 frames. See art/crotte.py.
-    crotte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 34], idle: [48, 54, 15], dead: [102, 1, 1] }, bits: [BURGER, PILE], stride: 78, walk: 78 * 26 / 24, flee: 117 * 34 / 16 },
+    // Three bagels per idle clip, one every 18 frames. See art/crotte.py.
+    crotte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 34], idle: [48, 54, 15], dead: [102, 1, 1] }, bits: [BAGEL, PILE], stride: 78, walk: 78 * 26 / 24, flee: 117 * 34 / 16 },
     // art/build-gadget.sh packs walk, stop, idle, then the wide impact frames.
     gadget: { size: 300, clips: { walk: [0, 24, 30], stop: [24, 8, 30], idle: [32, 48, 15], fly: [0, 24, 48], dead: [32, 1, 1] }, impact: [80, 32, 15], bits: [], stride: 67.1, walk: 67.1 * 30 / 24, flee: 67.1 * 48 / 24 },
     pigeon: { size: 210, clips: { walk: [0, 16, 26], idle: [16, 24, 12], fly: [40, 12, 26], dead: [52, 1, 1] }, bits: [53], walk: 86, flee: 1000 },
