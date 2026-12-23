@@ -8,7 +8,7 @@ case "$1" in
   pigeon) clips="walk idle fly dead feather"; jobs="walk,idle fly,dead,feather" ;;
   brigitte) clips="walk stop run smoke dead butt condom rolled"; jobs="walk,stop,run smoke,dead,butt,condom,rolled" ;;
   warrox) clips="drive eat flee open dead jar splat lid foil"; jobs="drive,eat,dead flee,open,jar,splat,lid,foil" ;;
-  crotte) clips="walk stop run eat dead pile bagel"; jobs="walk,stop,run,dead,pile,bagel eat" ;;
+  crotte) clips="walk stop run blush eat dead bagel"; jobs="walk,stop,run,blush,dead,bagel eat" ;;
   *) echo "usage: $0 pigeon|brigitte|warrox|crotte"; exit 1 ;;
 esac
 out=$(mktemp -d)

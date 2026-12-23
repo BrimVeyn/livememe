@@ -22,15 +22,24 @@ bread.paint(bread.smooth(bread.axis(2), -0.07, 0.075), "CF5D13")
 bread.paint(bread.smooth(bread.noise(13), 0.32, 0.7), "FFB141", 0.46)
 CRUST = bread.done()
 SEED = material("sesame", "FFF1AD")
-POO = material("poo", "94451F", 0.38, 0.04)
+TONGUE = material("tongue", "F26B77")
+FLUSH = material("flush", "FA5145")
 
-f = Nodes("face", "F5B789")
-low = f.math("SUBTRACT", 1, f.smooth(f.axis(2), -0.34, -0.15))
-f.paint(low, "794332", 0.62)
-f.paint(f.math("MULTIPLY", low, f.smooth(f.noise(58), 0.54, 0.64)), "391F19", 0.76)
-for side in (-1, 1):
-    f.paint(f.spot((0.39, side * 0.26, -0.09), (0.17, 0.14, 0.105)), "F47660", 0.62)
-FACE = f.done()
+
+def complexion(blush):
+    f = Nodes("face", "F5B789")
+    low = f.math("SUBTRACT", 1, f.smooth(f.axis(2), -0.34, -0.15))
+    f.paint(low, "794332", 0.62)
+    f.paint(f.math("MULTIPLY", low, f.smooth(f.noise(58), 0.54, 0.64)), "391F19", 0.76)
+    for side in (-1, 1):
+        if blush:
+            f.paint(f.spot((0.335, side * 0.288, -0.117), (0.32, 0.27, 0.193)), "F51B31", 0.96)
+        else:
+            f.paint(f.spot((0.39, side * 0.26, -0.09), (0.17, 0.14, 0.105)), "F47660", 0.62)
+    return f.done()
+
+
+FACE, BLUSH = complexion(False), complexion(True)
 
 
 def bagel(B):
@@ -49,34 +58,30 @@ def bagel(B):
         ball(SEED, B @ surface @ M(rot=(0, 0, i * 31), scale=(0.024, 0.012, 0.009)))
 
 
-def pile():
-    # A continuous coil ending in a little flick.
-    points, radii = [], []
-    for i in range(57):
-        t = i / 56
-        a, r = 5.65 * pi * t, 0.94 * (1 - t)**0.8
-        points.append((r * cos(a), r * sin(a), 0.51 + 1.63 * t))
-        radii.append(0.405 - 0.204 * t)
-    points.extend([(-0.12, -0.035, 2.32), (-0.13, 0, 2.51), (0.09, 0, 2.68)])
-    limb(POO, points, radii + [0.2, 0.13, 0.006], side=Vector((0, 0, 1)))
-    ball(POO, M(points[0], scale=radii[0]))
-    ball(POO, M((0, 0, 0.47), scale=(1.34, 1.32, 0.4)))
-
-
-def head(H, bite, panic, dead):
-    blob(FACE, [M((0, 0, 0.1), scale=(0.49, 0.51, 0.51)),
+def head(H, bite, panic, dead, grin, blush):
+    blob(BLUSH if blush else FACE, [M((0, 0, 0.1), scale=(0.49, 0.51, 0.51)),
                 M((0.04, 0, -0.095), scale=(0.45, 0.475, 0.403)),
                 M((0.18, 0, -0.285 - 0.04 * bite), scale=(0.38, 0.392, 0.25)),
                 M((0.407, 0, -0.344 - 0.073 * bite), scale=(0.237, 0.278, 0.176))], 0.021, 9, at=H)
-    ball(SKIN, H @ M((0.495, 0, -0.045), scale=(0.106, 0.086, 0.09)))
+    ball(FLUSH if blush else SKIN, H @ M((0.495, 0, -0.045), scale=(0.106, 0.086, 0.09)))
     if panic or bite > 0.1:
         ball(MOUTH, H @ M((0.539, 0, -0.222), (0, -29, 0), (0.055, 0.14, 0.114 if panic else bite * 0.125)))
     else:
-        tube(MOUTH, [H @ Vector(p) for p in ((0.504, -0.14, -0.194), (0.592, -0.068, -0.242), (0.592, 0.062, -0.238), (0.492, 0.14, -0.174))], 0.018)
+        # Lift the corners of his smile and show two little front teeth.
+        edge = 0.14 + 0.086 * grin
+        tube(MOUTH, [H @ Vector(p) for p in ((0.504 - 0.047 * grin, -edge, -0.194 + 0.055 * grin),
+            (0.592 + 0.018 * grin, -0.068, -0.242 - 0.065 * grin), (0.592 + 0.018 * grin, 0.062, -0.238 - 0.065 * grin),
+            (0.492 - 0.038 * grin, edge, -0.174 + 0.045 * grin))], 0.018)
+        if grin > 0.05:
+            mouth = H @ M((0.579, 0, -0.251), (0, -27, 0))
+            ball(MOUTH, mouth @ M(scale=(0.045, 0.163, 0.087 * grin)))
+            ball(TONGUE, mouth @ M((0.035, 0, -0.046 * grin), scale=(0.011, 0.071, 0.024 * grin)))
+            for side in (-1, 1):
+                ball(WHITE, mouth @ M((0.044, side * 0.039, 0.049 * grin), scale=(0.016, 0.037, 0.036 * grin)))
 
     hair = [M((-0.15, 0, 0.31), scale=(0.455, 0.535, 0.407)), M((-0.31, 0, 0.08), scale=(0.26, 0.47, 0.42))]
     for s in (-1, 1):
-        ball(EAR, H @ M((0.015, s * 0.482, -0.065), scale=(0.116, 0.089, 0.149)))
+        ball(FLUSH if blush else EAR, H @ M((0.015, s * 0.482, -0.065), scale=(0.116, 0.089, 0.149)))
         hair.append(M((0.045, 0.455 * s, 0.22), scale=(0.212, 0.105, 0.265)))
         if not panic:
             limb(LOCK, [(0.498, 0.008 * s, -0.137), (0.484, 0.077 * s, -0.143), (0.459, 0.136 * s, -0.17)],
@@ -86,20 +91,21 @@ def head(H, bite, panic, dead):
         tube(FRAME, [E @ Vector((0.135, 0.195 * cos(i * pi / 16), 0.19 * sin(i * pi / 16))) for i in range(33)], 0.016)
         tube(FRAME, [E @ Vector((0.13, s * 0.192, 0.04)), H @ Vector((0.25, s * 0.5, 0.09)),
                      H @ Vector((-0.01, s * 0.511, 0.04))], 0.019)
-        brow = 0.276 + (0.058 if panic else 0.018 * s)
+        brow = 0.276 + (0.058 if panic else 0.018 * s + 0.016 * grin)
         limb(HAIR, [(0.452, s * 0.075, brow), (0.42, s * 0.2, brow + 0.037), (0.343, s * 0.33, brow)],
              [0.026, 0.041, 0.016], at=H, side=Vector((1, 0, 0)))
         if bite > 0.7:
             tube(INK, [E @ Vector((0.042, y, z)) for y, z in ((-0.09, -0.01), (0, 0.04), (0.09, -0.01))], 0.023)
         else:
-            ball(WHITE, E @ M(scale=(0.089, 0.132, 0.137 if panic else 0.115)))
+            ball(WHITE, E @ M(scale=(0.089, 0.132, 0.137 if panic else 0.115 - 0.022 * grin)))
             if dead:
                 for a in (-45, 45):
                     ball(INK, E @ M((0.09, 0, 0), (a, 0, 0), (0.022, 0.023, 0.096)))
             else:
-                ball(IRIS, E @ M((0.08, -0.019 * s, -0.01), scale=(0.023, 0.064, 0.072)))
-                ball(INK, E @ M((0.097, -0.019 * s, -0.01), scale=(0.015, 0.041, 0.049)))
-                ball(WHITE, E @ M((0.11, -0.019 * s - 0.017, 0.018), scale=0.014))
+                gaze = -(0.019 + 0.025 * grin) * s
+                ball(IRIS, E @ M((0.08, gaze, -0.01), scale=(0.023, 0.064, 0.072)))
+                ball(INK, E @ M((0.097, gaze, -0.01), scale=(0.015, 0.041, 0.049)))
+                ball(WHITE, E @ M((0.11, gaze - 0.017, 0.018), scale=0.014))
     tube(FRAME, [H @ Vector(p) for p in ((0.51, -0.062, 0.095), (0.56, 0, 0.129), (0.51, 0.062, 0.095))], 0.016)
     blob(HAIR, hair, 0.025, 9, at=H)
     # Parted, tousled fringe.
@@ -112,18 +118,18 @@ def head(H, bite, panic, dead):
 
 
 def build(clip, k):
-    if clip == "pile":
-        return pile()
     if clip == "bagel":
         return bagel(M((-0.08, 0, 1.28), (55, 0, 43), 4.7))
-    run, dead, eat = clip == "run", clip == "dead", clip == "eat"
+    run, dead, eat = clip in ("run", "blush"), clip == "dead", clip == "eat"
     panic = run or dead
     motion = 1 - ease((k * 8 + 1) / 9) if clip == "stop" else int(run or clip == "walk")
     phase = k if run or clip == "walk" else 0
     swing = sin(2 * pi * phase) * motion
     bob = (0.065 if run else 0.04) * cos(4 * pi * phase) * motion
-    # Three bagels per stop. Each bite lands on frame 9 of its 18-frame cycle.
-    meal = k * 3 if eat else 0
+    # Look at the viewer for 16 frames before the three bites (frames 25, 43, 61).
+    frame = round(k * 70) if eat else 0
+    grin = ease(frame / 5) - ease((frame - 13) / 5)
+    meal = max(0, frame - 16) / 18
     n, t = int(meal), meal % 1
     lift = ease((t - 0.12) / 0.32) - ease((t - 0.56) / 0.38)
     bite = ease((t - 0.32) / 0.14) - ease((t - 0.52) / 0.11)
@@ -171,7 +177,9 @@ def build(clip, k):
         tube(FLEECE, [body @ Vector(p) for p in ((0.598, s * 0.181, 1.059),
                       (0.64, s * 0.269, 0.936), (0.567, s * 0.366, 0.852))], 0.019)
     ball(SKIN, body @ M((0.02, 0, 1.79), scale=(0.26, 0.28, 0.208)))
-    head(body @ M((0.05, 0, 2.206 + 0.016 * cos(2 * pi * meal)), (3 * swing, 9 * bite, -13 + 8 * lift)), bite, panic, dead)
+    H = body @ M((0.05, 0, 2.206 + 0.016 * cos(2 * pi * meal)),
+                 (3 * swing + 8 * grin, 9 * bite - 4 * grin, -13 + 8 * lift - 27 * grin))
+    head(H, bite, panic, dead, grin, clip == "blush" or dead)
 
     tray = Vector((1.012, 0.655, 1.18 + 0.035 * swing))
     near = Vector((0.37 - 0.215 * swing, -0.808, 1.076 + 0.09 * swing))
@@ -217,4 +225,4 @@ def build(clip, k):
         ball(SKIN, body @ M(hand + Vector((0.05, -s * 0.076, 0.082)), scale=0.074))
 
 
-render({"walk": 24, "stop": 8, "run": 16, "eat": 54, "dead": 1, "pile": 1, "bagel": 1}, build)
+render({"walk": 24, "stop": 8, "run": 16, "blush": 16, "eat": 70, "dead": 1, "bagel": 1}, build)

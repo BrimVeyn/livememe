@@ -14,12 +14,11 @@
     walk: number; // px/s, matches the stride so the feet don't slide
     flee: number;
   }
-  const PILE = 103;
-  const BAGEL = 104;
-  const BUGS = ['// TODO', 'as any', 'catch {}', '!important', '@ts-ignore', 'it.skip()'];
+  const BLUSH = 48; // same gait as run, with red cheeks after a hit
+  const BAGEL = 135;
   const KINDS: Record<PestKind, Kind> = {
-    // Three bagels per idle clip, one every 18 frames. See art/crotte.py.
-    crotte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 34], idle: [48, 54, 15], dead: [102, 1, 1] }, bits: [BAGEL, PILE], stride: 78, walk: 78 * 26 / 24, flee: 117 * 34 / 16 },
+    // Grin for 16 frames, then three bagels, one every 18 frames. See art/crotte.py.
+    crotte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 34], idle: [64, 70, 15], dead: [134, 1, 1] }, bits: [BAGEL], stride: 78, walk: 78 * 26 / 24, flee: 117 * 34 / 16 },
     // art/build-gadget.sh packs walk, stop, idle, then the wide impact frames.
     gadget: { size: 300, clips: { walk: [0, 24, 30], stop: [24, 8, 30], idle: [32, 48, 15], fly: [0, 24, 48], dead: [32, 1, 1] }, impact: [80, 32, 15], bits: [], stride: 67.1, walk: 67.1 * 30 / 24, flee: 67.1 * 48 / 24 },
     pigeon: { size: 210, clips: { walk: [0, 16, 26], idle: [16, 24, 12], fly: [40, 12, 26], dead: [52, 1, 1] }, bits: [53], walk: 86, flee: 1000 },
@@ -220,7 +219,7 @@
         if (!lives) report('killed');
         return;
       }
-      feathers(lives ? 5 : 14);
+      feathers(kind === 'crotte' ? 3 : lives ? 5 : 14);
       if (hasJar) piece(JAR, 74, 0.5);
       hasJar = false;
       if (lives) {
@@ -330,41 +329,14 @@
       tone(110, last ? 750 : 160, 820, last ? 110 : 480, 0.3, 30);
     };
 
-    // Petite crotte leaves a bug behind every couple of steps. Keep the trail
-    // inside this pest's stage so even a shortcut removes it immediately.
-    let lastDrop = x;
-    let bug = 0;
-    const drop = () => {
-      if (Math.abs(x - lastDrop) < 92) return;
-      lastDrop = x;
-      const cx = x + (faceRight ? -1 : 1) * SIZE * 0.19;
-      if (cx < 40 || cx > innerWidth - 40) return;
-      const pile = el('div', 'pile');
-      const sprite = el<HTMLCanvasElement>('canvas', '');
-      sprite.width = sprite.height = 192;
-      drawCell(sprite.getContext('2d')!, PILE, sprite.width);
-      const label = el('code', '');
-      label.textContent = BUGS[bug++ % BUGS.length];
-      pile.append(sprite, label);
-      pile.style.left = `${cx}px`;
-      pile.style.top = `${y}px`;
-      stage.insertBefore(pile, shadow);
-      pile.animate([
-        { transform: 'scale(0)' },
-        { transform: 'scale(1.16, .86)', offset: 0.03 },
-        { transform: 'scale(1)', offset: 0.06 },
-        { opacity: 1, offset: 0.8 },
-        { opacity: 0 },
-      ], 7500).onfinish = () => pile.remove();
-      tone(0, 110, 150, 48, 0.16, 26);
-    };
+    const trail = kind === 'crotte' ? createCrotteTrail(stage, SIZE, () => tone(0, 110, 150, 48, 0.16, 26)) : undefined;
 
     // Warrox licks his jar twice. Petite crotte takes three bites.
     const IDLE_MS = (CLIPS.idle[1] / CLIPS.idle[2]) * 1000;
     let munched = 0;
     const eat = (now: number) => {
       const cycle = (now - clipStart) / IDLE_MS;
-      const bites = Math.floor(drives ? cycle * 2 + 0.4 : cycle * 3 + 0.5);
+      const bites = Math.floor(drives ? cycle * 2 + 0.4 : Math.max(0, cycle * CLIPS.idle[1] - 16) / 18 + 0.5);
       if (bites > munched) munch();
       munched = bites;
     };
@@ -437,7 +409,6 @@
         x = from.x + (to.x - from.x) * e;
         y = from.y + (to.y - from.y) * e;
         lift = flies && clip === 'fly' ? Math.sin(Math.PI * t) * 110 : 0;
-        if (kind === 'crotte' && !leaving) drop();
         if (t === 1 && leaving) return finish();
         if (t === 1 && drives && !hasJar) {
           setClip('open', now);
@@ -463,7 +434,8 @@
       } else {
         const [first, count, fps] = CLIPS[clip as 'walk'];
         const at = stride && clip === 'walk' ? ((now - legStart) / 1000) * fps + (kind === 'brigitte' ? STOP_AT * count : 0) : ((now - clipStart) / 1000) * fps;
-        frame = first + (Math.floor(at) % count);
+        const blush = kind === 'crotte' && clip === 'fly' && !leaving;
+        frame = (blush ? BLUSH : first) + (Math.floor(at) % count);
       }
       if (frame !== drawn) {
         drawn = frame;
@@ -474,6 +446,7 @@
             (canvas.width - cells * px) / 2, 0, cells * px, px);
         } else drawCell(ctx, frame, px);
       }
+      trail?.(now, x, y, faceRight, clip === 'fly', deadAt);
       const top = y - lift - SIZE * FEET;
       canvas.style.transform = `translate(${x - width * SIZE / 2}px, ${top}px) rotate(${spin}deg) scaleX(${faceRight ? 1 : -1})`;
       const far = 1 - lift / 220;
