@@ -9,7 +9,7 @@ case "$1" in
   brigitte) clips="walk stop run smoke dead butt condom rolled"; jobs="walk,stop,run smoke,dead,butt,condom,rolled" ;;
   warrox) clips="drive eat flee open dead jar splat lid foil"; jobs="drive,eat,dead flee,open,jar,splat,lid,foil" ;;
   bigo) clips="walk stop smoke dazed drag light lady dead joint shoe belly fall shrug"; jobs="walk,stop,smoke,shrug dazed,drag,light,lady,dead,joint,shoe,belly,fall" ;;
-  crotte) clips="walk stop run blush eat dead bagel"; jobs="walk,stop,run,blush,dead,bagel eat" ;;
+  crotte) clips="walk stop run eat cover hoodrun hood storm dead bagel"; jobs="walk,stop,run,eat,hood cover,hoodrun,storm,dead,bagel" ;;
   *) echo "usage: $0 pigeon|brigitte|warrox|bigo|crotte"; exit 1 ;;
 esac
 out=$(mktemp -d)

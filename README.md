@@ -29,7 +29,7 @@ L'app vit dans la barre des menus (Mac) ou près de l'horloge (Windows). Au prem
 | `/lier` | Relie ton app à ton compte Discord (une fois par appareil : Mac et PC peuvent être liés au même compte) |
 | `/delier` | Déconnecte toutes tes apps (appareil vendu ou prêté), puis refais `/lier` sur ceux que tu gardes |
 
-**Petite crotte** joue au Petit Poucet dans ton code. Suis la traînée de chiasse et de `// TODO` jusqu’à son petit sourire niais. Il engloutit trois bagels deux fois par semaine et rougit quand tu lui cliques dessus.
+**Petite crotte** joue au Petit Poucet dans ton code. Suis la traînée de chiasse et de `// TODO` jusqu’à son petit sourire niais. Son rituel, c’est trois bagels deux fois par semaine. Au premier clic, il rougit, planque ses dégâts sous un tapis, engloutit les trois bagels tombés dedans et enfile sa capuche. Au deuxième, il la retire et déclenche une tempête de merde en grelottant. Au troisième, il dégage.
 
 **Ctrl + Maj + X** coupe le mème en cours chez toi seulement. Écran, position, volume et son se règlent dans les réglages de l'app.
 
