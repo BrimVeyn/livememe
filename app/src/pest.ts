@@ -1,14 +1,16 @@
 // /nuisible: a pest lives on the target's screen until they click it LIVES times.
-// The pigeon walks and flies; Brigitte only walks, and stops for a smoke; Warrox drives and eats.
+// The pigeon walks and flies; Brigitte only walks, and stops for a smoke; Warrox drives and eats;
+// Bigo shambles about with his joint, and a lady on a mission drags him away on a lead when he is hit.
 // The overlay stays click-through: main only catches the mouse while it is over the pest (pestApi.hover).
 {
   // Layout of <kind>.webp, see art/build.sh. Clips are [first frame, count, fps].
   const CELL = 384;
   const COLS = 8;
-  type Clip = 'walk' | 'idle' | 'fly' | 'dead' | 'stop' | 'open';
+  type Clip = 'walk' | 'idle' | 'fly' | 'dead' | 'stop' | 'open' | 'dazed' | 'light' | 'drag' | 'lady' | 'fall' | 'belly' | 'up' | 'shrug';
+  type Own = 'stop' | 'open' | 'dazed' | 'light' | 'drag' | 'lady' | 'fall' | 'belly' | 'up' | 'shrug'; // only some pests have these
   interface Kind {
     size: number; // px on screen for a cell
-    clips: Record<Exclude<Clip, 'stop' | 'open'>, [number, number, number]> & { stop?: [number, number, number]; open?: [number, number, number] };
+    clips: Record<Exclude<Clip, Own>, [number, number, number]> & Partial<Record<Own, [number, number, number]>>;
     impact?: [number, number, number]; // first cell, frame count, fps. Each frame spans two cells.
     stride?: number; // px covered by one walk cycle: legs are whole cycles, so she always stops feet together
     bits: number[]; // frames that burst out when hit, in turn
@@ -23,21 +25,41 @@
     brigitte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 40], idle: [48, 48, 15], dead: [96, 1, 1] }, bits: [97, 98, 97, 99, 98], stride: 83.4, walk: 90.4, flee: 345 },
     // 'fly' is fleeing without his jar, 'open' getting the next one out of his pocket.
     warrox: { size: 300, clips: { walk: [0, 24, 26], idle: [24, 48, 15], fly: [72, 12, 20], open: [84, 40, 18], dead: [124, 1, 1] }, bits: [126], walk: 80, flee: 300 },
+    // The second time he is dragged flat out: 'fall', 'belly', then 'up', which is 'fall' backwards.
+    // 'dazed' is just after a hit, 'light' a new joint, 'drag' him on the lead, 'lady' her walk (her frames follow the distance she covers).
+    bigo: { size: 325, clips: { walk: [0, 24, 22], stop: [24, 8, 20], idle: [32, 48, 12], dazed: [80, 16, 12], drag: [96, 16, 14], light: [112, 20, 14], lady: [132, 24, 24], fly: [0, 24, 22], dead: [156, 1, 1], belly: [159, 16, 14], fall: [175, 10, 20], up: [175, 10, 14], shrug: [185, 24, 13] }, bits: [], stride: 64.7, walk: 59.3, flee: 59.3 },
   };
   const STOP_AT = 0.3; // point of the walk cycle where 'stop' takes over, see STOP in art/brigitte.py
-  const MOUTH = { x: 0.6, y: 0.34 }; // Brigitte's, in her cell
+  // Where the smoke comes out, in the cell, and when it does in the 'idle' clip.
+  const SMOKERS: Partial<Record<PestKind, { x: number; y: number; from: number; to: number; big: number }>> = {
+    brigitte: { x: 0.6, y: 0.34, from: 0.57, to: 0.88, big: 1 },
+    bigo: { x: 0.63, y: 0.335, from: 0.62, to: 0.9, big: 1.5 },
+  };
+  // Bigo's lady, printed by art/bigo.py: the lead runs from her hand to his collar, both in cells.
+  const GRIP = { x: 0.288, y: 0.519 };
+  const GRIP_UP = { x: 0.376, y: 0.504 }; // at the top of her shrug
+  const COLLAR = { x: 0.495, y: 0.402 };
+  const COLLAR_LOW = { x: 0.626, y: 0.758 }; // flat on his belly
+  const LEAD = 151; // px between them once it is taut
+  const LEAD_LOW = 205; // same, flat on his belly
+  const LADY_STRIDE = 83.6; // px covered by one cycle of her walk
+  const JOINT = 157; // then one of his trainers
+  const SHOE = 158;
   const CONDOM = 98; // Brigitte's sachets, each its own colour; the next frame is one unwrapped
   const JAR = 125; // Warrox's, then its lid and its gold seal
   const LID = 127;
   const SEAL = 128;
   const SLAP = 0.62; // point of 'open' where the lid flies off, see art/warrox.py
-  const NAMES: Record<PestKind, string> = { pigeon: 'Pigeon', brigitte: 'Brigitte', warrox: 'Warrox', gadget: 'Inspecteur' };
+  const NAMES: Record<PestKind, string> = { pigeon: 'Pigeon', brigitte: 'Brigitte', warrox: 'Warrox', gadget: 'Inspecteur', bigo: 'Bigo' };
   const LIVES = 3;
   const FEET = 0.86; // height of the feet in a cell
 
   const rand = (min: number, max: number) => min + Math.random() * (max - min);
   const el = <T extends HTMLElement>(tag: string, className: string) =>
     Object.assign(document.createElement(tag), { className }) as T;
+
+  type Point = { x: number; y: number };
+  const mix = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
 
   interface ActivePest {
     stop(how?: PestEnd): void;
@@ -92,6 +114,7 @@
     const { size: SIZE, clips: CLIPS, bits: BITS, walk: WALK, flee: FLEE, stride, impact } = KINDS[kind];
     const flies = kind === 'pigeon';
     const drives = kind === 'warrox';
+    const smoker = SMOKERS[kind];
     const sheet = new Image();
     sheet.src = `${kind}.webp`;
     const stage = el('div', 'pest');
@@ -118,6 +141,7 @@
       hitAt = 0;
       leaving = true;
       lives = 0;
+      if (CLIPS.lady) return summon(); // she takes him home
       go(performance.now(), { x: x > innerWidth / 2 ? innerWidth + SIZE : -SIZE, y: flies ? -20 : y }, !drives, FLEE * 0.7);
     };
     pending.set(id, stop);
@@ -165,6 +189,8 @@
     let deadAt = 0;
     let leaving = false;
     let hasJar = drives;
+    let her: Lady | null = null;
+    let last = 0; // previous tick
 
     const setClip = (c: Clip, now: number) => {
       if (clip === c) return;
@@ -200,11 +226,145 @@
       go(now, dest, true, FLEE);
     };
 
+    // --- Bigo's lady: comes in on his side of the screen, walks past him, the lead goes taut and he follows ---
+    interface Lady {
+      x: number;
+      y: number;
+      dir: 1 | -1;
+      mode: 'in' | 'lead' | 'out' | 'shrug';
+      since: number; // start of the shrug
+      exit: 1 | -1; // which way she leaves after it
+      clipped: boolean; // the lead is on him
+      end: number; // where she lets him go
+      canvas: HTMLCanvasElement;
+      shadow: HTMLElement;
+      lead: SVGPathElement;
+      drawn: number;
+      walked: number;
+    }
+    const summon = () => {
+      if (her?.mode === 'in') return;
+      if (her?.mode === 'lead') {
+        her.end = leaving ? her.dir * 1e5 : Math.min(innerWidth - 60, Math.max(60, her.end + her.dir * 200));
+        return;
+      }
+      if (her) {
+        // Already on her way out: turns round.
+        her.dir = x > her.x ? 1 : -1;
+        her.mode = 'in';
+        return;
+      }
+      const dir = x > innerWidth / 2 ? -1 : 1;
+      const c = el<HTMLCanvasElement>('canvas', 'bird');
+      c.width = c.height = px;
+      c.style.width = c.style.height = `${SIZE}px`;
+      const s = el('div', 'shadow');
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.style.cssText = 'width:100%;height:100%;overflow:visible';
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      for (const [k, v] of Object.entries({ fill: 'none', stroke: '#d9202b', 'stroke-width': '4', 'stroke-linecap': 'round' })) path.setAttribute(k, v);
+      svg.append(path);
+      canvas.before(s, c); // she passes behind him
+      canvas.after(svg);
+      her = { x: dir > 0 ? -SIZE / 2 : innerWidth + SIZE / 2, y, dir, mode: 'in', since: 0, exit: dir, clipped: false, end: 0, canvas: c, shadow: s, lead: path, drawn: -1, walked: 0 };
+    };
+    let flat = 0; // 0 on his feet, 1 on his belly
+    const length = (c: Clip) => (CLIPS[c as 'walk'][1] / CLIPS[c as 'walk'][2]) * 1000;
+    const played = (c: Clip, now: number) => clip === c && now - clipStart >= length(c);
+    // Takes up the smoke where his hand is on the joint, already in his mouth.
+    const resume = (now: number) => {
+      setClip('idle', now);
+      clipStart = now - SMOKE_MS * 0.28;
+      idleUntil = clipStart + SMOKE_MS;
+    };
+    // He is gone: she turns to where he was, or comes to see.
+    const mourn = (now: number) => {
+      if (!her) return summon();
+      her.clipped = false;
+      if (her.mode === 'in' && (her.x - x) * her.dir < 0) return;
+      her.mode = 'shrug';
+      her.since = now + 900;
+      her.exit = her.dir;
+      her.dir = x > her.x ? 1 : -1;
+    };
+    const dismiss = () => {
+      her?.canvas.remove();
+      her?.shadow.remove();
+      her?.lead.ownerSVGElement?.remove();
+      her = null;
+    };
+    const walkHer = (now: number, dt: number) => {
+      if (!her) return;
+      const step = (her.mode === 'shrug' ? 0 : her.mode === 'lead' ? 135 : 300) * dt;
+      her.x += her.dir * step;
+      her.walked += step;
+      const ahead = (her.x - x) * her.dir;
+      if (her.mode === 'shrug' && now - her.since > length('shrug')) {
+        her.mode = 'out';
+        her.dir = her.exit;
+      }
+      if (deadAt && her.mode === 'in' && ahead > -LEAD * 0.6) {
+        her.mode = 'shrug';
+        her.since = now + 300;
+        her.exit = her.dir;
+      }
+      if (!deadAt && her.mode === 'in' && !her.clipped && ahead > 0) {
+        her.clipped = true;
+        click();
+      }
+      if (!deadAt && her.mode === 'in' && ahead >= LEAD) {
+        her.mode = 'lead';
+        her.end = leaving ? her.dir * 1e5 : Math.min(innerWidth - SIZE * 0.5, Math.max(SIZE * 0.5, x + her.dir * rand(320, 460)));
+        faceRight = her.dir > 0;
+        setClip(lives === 1 ? 'fall' : 'drag', now);
+        yelp();
+      }
+      if (her.mode === 'lead') {
+        if (lives === 1 && clip === 'drag') setClip('fall', now); // hit again on the way
+        if (played('fall', now)) setClip('belly', now);
+        flat = clip === 'belly' ? 1 : clip === 'fall' ? (now - clipStart) / length('fall') : 0;
+        const gap = LEAD + (LEAD_LOW - LEAD) * flat;
+        x += her.dir * Math.max(0, (her.x - x) * her.dir - gap);
+        if (leaving && (x < -SIZE / 2 || x > innerWidth + SIZE / 2)) return finish();
+        if ((x - her.end) * her.dir >= 0) {
+          her.mode = 'out';
+          her.clipped = false;
+          if (flat) setClip('up', now);
+          else resume(now);
+        }
+      }
+      if (her.x < -SIZE || her.x > innerWidth + SIZE) return dismiss();
+      if (!deadAt) her.y = y; // she does not fall with him
+      const shrug = her.mode === 'shrug' ? Math.min(0.999, Math.max(0, (now - her.since) / length('shrug'))) : -1;
+      const [first, count] = shrug < 0 ? CLIPS.lady! : CLIPS.shrug!;
+      const frame = first + (shrug < 0 ? Math.floor((her.walked / LADY_STRIDE) * count) % count : Math.floor(shrug * count));
+      if (frame !== her.drawn) drawCell(her.canvas.getContext('2d')!, (her.drawn = frame), px);
+      her.canvas.style.transform = `translate(${her.x - SIZE / 2}px, ${her.y - 4 - SIZE * FEET}px) scaleX(${her.dir})`;
+      her.shadow.style.transform = `translate(${her.x - 50}px, ${her.y - 13}px) scale(1.5, 1.1)`;
+      const smooth = (v: number) => ((v = Math.min(1, Math.max(0, v))), v * v * (3 - 2 * v));
+      const raised = smooth((shrug - 0.32) / 0.13) - smooth((shrug - 0.74) / 0.2); // same curve as lady() in art/bigo.py
+      const grip = shrug < 0 ? GRIP : mix({ x: 0.338, y: 0.574 }, GRIP_UP, raised);
+      const collar = mix(COLLAR, COLLAR_LOW, flat);
+      const hand = { x: her.x + (grip.x - 0.5) * SIZE * her.dir, y: her.y - 4 + (grip.y - FEET) * SIZE };
+      // Hangs from her hand, or sags between them until it is taut.
+      const neck = her.clipped ? { x: x + (collar.x - 0.5) * SIZE * her.dir, y: y + (collar.y - FEET) * SIZE } : { x: hand.x - 26 * her.dir, y: hand.y + 34 };
+      const sag = her.clipped ? Math.max(8, (LEAD - Math.abs(ahead)) * 0.8) : 46;
+      her.lead.setAttribute('d', `M${hand.x} ${hand.y} Q${(hand.x + neck.x) / 2} ${(hand.y + neck.y) / 2 + sag} ${neck.x} ${neck.y}`);
+    };
+    // While he waits for her he gets over it and lights another one.
+    const wait = (now: number) => {
+      if (clip === 'walk') setClip('dazed', now);
+      else if (played('dazed', now)) setClip('light', now);
+      else if (played('light', now)) resume(now);
+      else if (clip === 'idle') smoke(now);
+    };
+
     // --- Mouse ---
     const over = () => {
       if (!active.has(id)) return false;
-      const dx = (mouse.x - x) / (SIZE * 0.36);
-      const dy = (mouse.y - (y - lift - SIZE * 0.5)) / (SIZE * 0.46);
+      const low = clip === 'belly'; // lying down: wide and near the ground
+      const dx = (mouse.x - x) / (SIZE * (low ? 0.42 : 0.36));
+      const dy = (mouse.y - (y - lift - SIZE * (low ? 0.12 : 0.5))) / (SIZE * (low ? 0.24 : 0.46));
       return !hitAt && lives > 0 && dx * dx + dy * dy < 1;
     };
     const hit = () => {
@@ -219,10 +379,22 @@
       feathers(lives ? 5 : 14);
       if (hasJar) piece(JAR, 74, 0.5);
       hasJar = false;
-      if (lives) {
+      if (CLIPS.lady) {
+        if (clip !== 'dazed') piece(JOINT, 60, 0.6);
+        if (!lives) for (let i = 0; i < 2; i++) piece(SHOE, 58, 0.15);
+      }
+      if (lives && CLIPS.lady) {
+        squawk();
+        summon();
+        if (her?.mode === 'lead') return;
+        idleUntil = 0;
+        clip = 'dazed';
+        clipStart = now;
+      } else if (lives) {
         squawk();
         flee(now);
       } else {
+        if (CLIPS.lady) mourn(now);
         report('killed');
         squawk(true);
         setClip('dead', now);
@@ -308,7 +480,10 @@
     const munch = () => {
       for (const at of [0, 190, 380]) tone(at, 120, 170, 120, 0.2, 40);
     };
+    const click = () => tone(0, 45, 2100, 1300, 0.25);
+    const yelp = () => tone(0, 260, 520, 210, 0.35, 11);
     const squawk = (last = false) => {
+      if (CLIPS.lady) return tone(0, last ? 1100 : 420, 165, last ? 55 : 105, 0.45, 7); // too far gone to shout
       if (impact) {
         tone(0, 80, 180, 62, 0.3);
         return tone(65, 380, 780, 165, 0.23, 16);
@@ -341,32 +516,32 @@
       piece(SEAL, 40, 0.62);
     };
 
-    // --- Brigitte's smoke: the clip blows from 56 % to 88 % of each cycle ---
+    // --- Smoke, blown out during part of each cycle of 'idle', see SMOKERS ---
     const SMOKE_MS = (CLIPS.idle[1] / CLIPS.idle[2]) * 1000;
     let puffed = 0;
     let coughed = 0;
     const smoke = (now: number) => {
-      if (now < clipStart) return;
+      if (!smoker || now < clipStart) return;
       const cycle = (now - clipStart) / SMOKE_MS;
       const k = cycle % 1;
       if (k > 0.92 && coughed !== Math.floor(cycle) + clipStart) {
         coughed = Math.floor(cycle) + clipStart;
         if (Math.random() < 0.5) cough();
       }
-      if (k < 0.57 || k > 0.88 || now - puffed < 70) return;
+      if (k < smoker.from || k > smoker.to || now - puffed < 70) return;
       puffed = now;
       const side = faceRight ? 1 : -1;
-      const px = x + (MOUTH.x - 0.5) * SIZE * side;
-      const py = y + (MOUTH.y - FEET) * SIZE;
+      const px = x + (smoker.x - 0.5) * SIZE * side;
+      const py = y + (smoker.y - FEET) * SIZE;
       const puff = el('div', 'puff');
       const far = rand(70, 150) * side;
       const up = rand(10, 60);
       stage.append(puff);
       puff.animate(
         [
-          { transform: `translate(${px}px, ${py}px) scale(.25)`, opacity: 0.85, easing: 'ease-out' },
-          { transform: `translate(${px + far}px, ${py - up}px) scale(1.1)`, opacity: 0.5, offset: 0.45, easing: 'ease-in-out' },
-          { transform: `translate(${px + far * 1.25}px, ${py - up - rand(60, 130)}px) scale(2.1)`, opacity: 0 },
+          { transform: `translate(${px}px, ${py}px) scale(${0.25 * smoker.big})`, opacity: 0.85, easing: 'ease-out' },
+          { transform: `translate(${px + far}px, ${py - up}px) scale(${1.1 * smoker.big})`, opacity: 0.5, offset: 0.45, easing: 'ease-in-out' },
+          { transform: `translate(${px + far * 1.25}px, ${py - up - rand(60, 130)}px) scale(${2.1 * smoker.big})`, opacity: 0 },
         ],
         { duration: rand(1500, 2300) },
       ).onfinish = () => puff.remove();
@@ -374,6 +549,9 @@
 
     // --- Loop ---
     const tick = (now: number) => {
+      walkHer(now, last ? Math.min(0.1, (now - last) / 1000) : 0);
+      last = now;
+      if (!active.has(id)) return; // she took him off the screen
       if (hitAt && impact && now - hitAt >= 1000 * impact[1] / impact[2]) {
         hitAt = 0;
         if (lives) flee(now);
@@ -389,14 +567,19 @@
         y = from.y - 420 * t + 1100 * t * t;
         const tip = Math.min(1, t / 0.45);
         spin = (faceRight ? 1 : -1) * (180 * tip * tip * (3 - 2 * tip) + Math.sin(t * 14) * 6 * tip);
-        if (y - SIZE > innerHeight && !stage.querySelector('.feather')) return finish(); // lets the last pieces float down
+        if (y - SIZE > innerHeight && !her && !stage.querySelector('.feather')) return finish(); // lets the last pieces float down
       } else if (hitAt) {
         // Hold position while the impact plays.
+      } else if (clip === 'up') {
+        flat = Math.max(0, 1 - (now - clipStart) / length('up'));
+        if (played('up', now)) resume(now);
+      } else if (her && her.mode !== 'out') {
+        if (her.mode === 'in') wait(now);
       } else if (idleUntil) {
         if (now > idleUntil) wander(now);
         else if (clip === 'open') unwrap(now);
         else if (drives) eat(now);
-        else if (kind === 'brigitte') smoke(now);
+        else if (smoker) smoke(now);
       } else {
         const t = Math.min(1, Math.max(0, (now - legStart) / legMs));
         const e = flies && clip === 'fly' ? t * t * (3 - 2 * t) : t;
@@ -418,17 +601,18 @@
       }
 
       let frame: number;
-      const wait = clip === 'idle' ? clipStart - now : legStart - now;
+      const until = clip === 'idle' ? clipStart - now : legStart - now;
       if (hitAt && impact) {
         frame = impact[0] + 2 * Math.max(0, Math.floor((now - hitAt) * impact[2] / 1000));
-      } else if (CLIPS.stop && (clip === 'idle' || clip === 'walk') && wait > 0) {
+      } else if (CLIPS.stop && (clip === 'idle' || clip === 'walk') && until > 0) {
         const [first, count] = CLIPS.stop;
-        const t = Math.min(count - 1, Math.floor((wait / STOP_MS) * count));
+        const t = Math.min(count - 1, Math.floor((until / STOP_MS) * count));
         frame = first + (clip === 'walk' ? t : count - 1 - t);
       } else {
         const [first, count, fps] = CLIPS[clip as 'walk'];
-        const at = stride && clip === 'walk' ? ((now - legStart) / 1000) * fps + (kind === 'brigitte' ? STOP_AT * count : 0) : ((now - clipStart) / 1000) * fps;
+        const at = stride && clip === 'walk' ? ((now - legStart) / 1000) * fps + (smoker ? STOP_AT * count : 0) : ((now - clipStart) / 1000) * fps;
         frame = first + (Math.floor(at) % count);
+        if (clip === 'up') frame = first + Math.max(0, count - 1 - Math.floor(at));
       }
       if (frame !== drawn) {
         drawn = frame;

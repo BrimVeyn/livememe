@@ -1,5 +1,5 @@
 #!/bin/sh
-# ./build.sh pigeon|brigitte|warrox: renders every frame and packs them into app/<name>.webp,
+# ./build.sh pigeon|brigitte|warrox|bigo: renders every frame and packs them into app/<name>.webp,
 # 8 columns of 384 px cells, clips in the order below (KINDS in app/src/pest.ts reads the
 # same layout). Two to three minutes on a Mac.
 set -e
@@ -8,7 +8,8 @@ case "$1" in
   pigeon) clips="walk idle fly dead feather"; jobs="walk,idle fly,dead,feather" ;;
   brigitte) clips="walk stop run smoke dead butt condom rolled"; jobs="walk,stop,run smoke,dead,butt,condom,rolled" ;;
   warrox) clips="drive eat flee open dead jar splat lid foil"; jobs="drive,eat,dead flee,open,jar,splat,lid,foil" ;;
-  *) echo "usage: $0 pigeon|brigitte|warrox"; exit 1 ;;
+  bigo) clips="walk stop smoke dazed drag light lady dead joint shoe belly fall shrug"; jobs="walk,stop,smoke,shrug dazed,drag,light,lady,dead,joint,shoe,belly,fall" ;;
+  *) echo "usage: $0 pigeon|brigitte|warrox|bigo"; exit 1 ;;
 esac
 out=$(mktemp -d)
 # Two Blenders at once; more run out of GPU memory.

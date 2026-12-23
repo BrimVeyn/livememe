@@ -221,6 +221,50 @@ def ease(t):
     return t * t * (3 - 2 * t)
 
 
+def lathe(mat, profile, at, n=48, rib=0, crease=50):
+    """Revolves (radius, z) points around Z."""
+    rows = [[r - (rib if j % 2 and 0 < i < len(profile) - 3 else 0) for j in range(n)] for i, (r, _) in enumerate(profile)]
+    verts = [(rows[i][j] * cos(2 * pi * j / n), rows[i][j] * sin(2 * pi * j / n), z) for i, (_, z) in enumerate(profile) for j in range(n)]
+    faces = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(len(profile) - 1) for j in range(n)]
+    me = bpy.data.meshes.new("lathe"); me.from_pydata(verts, [], faces)
+    for p in me.polygons: p.use_smooth = True
+    me.materials.append(mat)
+    o = bpy.data.objects.new("lathe", me); o.matrix_world = at
+    scene.collection.objects.link(o); made.append(o)
+    m = o.modifiers.new("e", "EDGE_SPLIT"); m.split_angle = radians(crease)
+    return o
+
+
+def box(mat, lo, hi, r, at):
+    """A soft clay slab."""
+    n = [max(2, int((h - l) / (r * 0.8)) + 1) for l, h in zip(lo, hi)]
+    grid = lambda i: [lo[i] + r + (hi[i] - lo[i] - 2 * r) * j / (n[i] - 1) for j in range(n[i])] if hi[i] - lo[i] > 2 * r else [(lo[i] + hi[i]) / 2]
+    blob(mat, [at @ M((x, y, z), scale=r) for x in grid(0) for y in grid(1) for z in grid(2)], 0.022, 6)
+
+
+def step(ph, reach, duty, heel, push, lift):
+    """One foot at phase ph (0 = heel lands in front): ankle x, extra height, pitch."""
+    ph %= 1
+    if ph < duty:  # planted: slides back at constant speed, exactly as fast as she moves forward
+        t = ph / duty
+        x = reach * (1 - 2 * t)
+        pitch = -heel * (1 - ease(t / 0.16)) + push * ease((t - 0.62) / 0.38) * 0.85
+        up = 0
+    else:
+        t = (ph - duty) / (1 - duty)
+        v = -2 * reach / duty * (1 - duty)  # leaves and meets the ground at ground speed
+        h = t * t * (3 - 2 * t)
+        x = -reach + 2 * reach * h + v * (t * (1 - t) ** 2 - t * t * (1 - t)) * 0.6
+        pitch = push * (0.85 + 0.6 * t) * (1 - ease(t / 0.6)) - heel * ease((t - 0.45) / 0.55)
+        up = lift * sin(pi * t) ** 1.2
+    # The shoe rolls on its heel tip, then on its ball.
+    r = radians(pitch)
+    px, pz = (0.20, -0.20) if pitch > 0 else (-0.08, -0.20)
+    ax = px - (px * cos(r) + pz * sin(r))
+    az = pz - (-px * sin(r) + pz * cos(r))
+    return x + ax, az + up + 0.125 * x, pitch  # 0.125 cancels the camera's tilt: the ground stays level on screen
+
+
 def light(kind, loc, energy, size, color):
     d = bpy.data.lights.new("l", kind); d.energy, d.color = energy, color
     d.size = size

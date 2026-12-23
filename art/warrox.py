@@ -50,20 +50,6 @@ for c, r in (((0.22, -0.26, 1.62), (0.30, 0.24, 0.17)), ((0.46, -0.42, 1.36), (0
 SHIRT = s.done()
 
 
-def lathe(mat, profile, at, n=48, rib=0, crease=50):
-    """Revolves (radius, z) points around Z."""
-    rows = [[r - (rib if j % 2 and 0 < i < len(profile) - 3 else 0) for j in range(n)] for i, (r, _) in enumerate(profile)]
-    verts = [(rows[i][j] * cos(2 * pi * j / n), rows[i][j] * sin(2 * pi * j / n), z) for i, (_, z) in enumerate(profile) for j in range(n)]
-    faces = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(len(profile) - 1) for j in range(n)]
-    me = bpy.data.meshes.new("lathe"); me.from_pydata(verts, [], faces)
-    for p in me.polygons: p.use_smooth = True
-    me.materials.append(mat)
-    o = bpy.data.objects.new("lathe", me); o.matrix_world = at
-    scene.collection.objects.link(o); made.append(o)
-    m = o.modifiers.new("e", "EDGE_SPLIT"); m.split_angle = radians(crease)
-    return o
-
-
 def label_mesh():
     """The name, wrapped around a cylinder of radius 1 facing -Y."""
     cu = bpy.data.curves.new("name", "FONT")
@@ -108,13 +94,6 @@ def wheel(at, r, spin):
         for j in range(5):
             a = 2 * pi * j / 5
             ball(TIRE, W @ M((r * 0.38 * cos(a), r * 0.38 * sin(a), z * 1.2), scale=(r * 0.13, r * 0.13, 0.015)))
-
-
-def box(mat, lo, hi, r, at):
-    """A soft clay slab."""
-    n = [max(2, int((h - l) / (r * 0.8)) + 1) for l, h in zip(lo, hi)]
-    grid = lambda i: [lo[i] + r + (hi[i] - lo[i] - 2 * r) * j / (n[i] - 1) for j in range(n[i])] if hi[i] - lo[i] > 2 * r else [(lo[i] + hi[i]) / 2]
-    blob(mat, [at @ M((x, y, z), scale=r) for x in grid(0) for y in grid(1) for z in grid(2)], 0.022, 6)
 
 
 def chassis(S):

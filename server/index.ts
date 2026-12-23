@@ -328,7 +328,7 @@ function deliver(msg: string, guild?: Guild | null) {
 // --- /nuisible: a pest on one person's screen until they kill it --------------------
 
 const PEST_MS = 60_000; // then it leaves by itself, e.g. when a game holds the mouse
-const PEST_KINDS = ['pigeon', 'brigitte', 'warrox', 'gadget'] as const;
+const PEST_KINDS = ['pigeon', 'brigitte', 'warrox', 'gadget', 'bigo'] as const;
 type PestKind = (typeof PEST_KINDS)[number];
 const GANG = [
   { kind: 'brigitte', name: 'Brigitte', entry: 'left' },
@@ -393,7 +393,7 @@ if (process.env.DISCORD_TOKEN) {
     .setDescription("Lâche un nuisible sur l'écran de quelqu'un en vocal")
     .addUserOption((o) => o.setName('cible').setDescription('La victime').setRequired(true))
     .addStringOption((o) =>
-      o.setName('qui').setDescription('Au hasard si tu ne choisis pas').addChoices({ name: 'Pigeon', value: 'pigeon' }, { name: 'Brigitte', value: 'brigitte' }, { name: 'Warrox', value: 'warrox' }, { name: 'inspecteur', value: 'gadget' }),
+      o.setName('qui').setDescription('Au hasard si tu ne choisis pas').addChoices({ name: 'Pigeon', value: 'pigeon' }, { name: 'Brigitte', value: 'brigitte' }, { name: 'Warrox', value: 'warrox' }, { name: 'inspecteur', value: 'gadget' }, { name: 'Bigo', value: 'bigo' }),
     );
 
   const bot = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
@@ -470,7 +470,9 @@ if (process.env.DISCORD_TOKEN) {
             ? ['🍫', 'Warrox lâché', 'Warrox', 'Il est reparti tout seul']
             : kind === 'gadget'
               ? ['🕵️', 'Inspecteur lâché', 'Inspecteur', 'Il est reparti tout seul']
-              : ['🐦', 'Pigeon lâché', 'ton pigeon', 'Il est reparti tout seul'];
+              : kind === 'bigo'
+                ? ['🌿', 'Bigo lâché', 'Bigo', 'Sa meuf est venue le chercher']
+                : ['🐦', 'Pigeon lâché', 'ton pigeon', 'Il est reparti tout seul'];
       const result = releasePest(user.id, kind, author);
       // Only the sender sees this, nothing shows in the channel. <t:…:R> is a live counter.
       await i.reply({ content: `${icon} ${released} chez **${name}**, <t:${Math.floor(Date.now() / 1000)}:R>…`, flags: MessageFlags.Ephemeral });
