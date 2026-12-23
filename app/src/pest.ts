@@ -1,5 +1,4 @@
 // /nuisible: a pest lives on the target's screen until they click it LIVES times.
-// The pigeon walks and flies; Brigitte only walks, and stops for a smoke; Warrox drives and eats.
 // The overlay stays click-through: main only catches the mouse while it is over the pest (pestApi.hover).
 {
   // Layout of <kind>.webp, see art/build.sh. Clips are [first frame, count, fps].
@@ -15,7 +14,12 @@
     walk: number; // px/s, matches the stride so the feet don't slide
     flee: number;
   }
+  const PILE = 103;
+  const BURGER = 104;
+  const BUGS = ['// TODO', 'as any', 'catch {}', '!important', '@ts-ignore', 'it.skip()'];
   const KINDS: Record<PestKind, Kind> = {
+    // Three smash burgers per idle clip, one every 18 frames. See art/crotte.py.
+    crotte: { size: 300, clips: { walk: [0, 24, 26], stop: [24, 8, 26], fly: [32, 16, 34], idle: [48, 54, 15], dead: [102, 1, 1] }, bits: [BURGER, PILE], stride: 78, walk: 78 * 26 / 24, flee: 117 * 34 / 16 },
     // art/build-gadget.sh packs walk, stop, idle, then the wide impact frames.
     gadget: { size: 300, clips: { walk: [0, 24, 30], stop: [24, 8, 30], idle: [32, 48, 15], fly: [0, 24, 48], dead: [32, 1, 1] }, impact: [80, 32, 15], bits: [], stride: 67.1, walk: 67.1 * 30 / 24, flee: 67.1 * 48 / 24 },
     pigeon: { size: 210, clips: { walk: [0, 16, 26], idle: [16, 24, 12], fly: [40, 12, 26], dead: [52, 1, 1] }, bits: [53], walk: 86, flee: 1000 },
@@ -31,7 +35,7 @@
   const LID = 127;
   const SEAL = 128;
   const SLAP = 0.62; // point of 'open' where the lid flies off, see art/warrox.py
-  const NAMES: Record<PestKind, string> = { pigeon: 'Pigeon', brigitte: 'Brigitte', warrox: 'Warrox', gadget: 'Inspecteur' };
+  const NAMES: Record<PestKind, string> = { pigeon: 'Pigeon', brigitte: 'Brigitte', warrox: 'Warrox', gadget: 'Inspecteur', crotte: 'Petite crotte' };
   const LIVES = 3;
   const FEET = 0.86; // height of the feet in a cell
 
@@ -135,7 +139,7 @@
     stage.append(shadow, canvas);
     if (author) {
       if (author.avatar) badge.append(Object.assign(new Image(), { src: author.avatar, alt: '' }));
-      badge.append(`${NAMES[kind]} envoyé${kind === 'brigitte' ? 'e' : ''} par ${author.name}`);
+      badge.append(`${NAMES[kind]} envoyé${kind === 'brigitte' || kind === 'crotte' ? 'e' : ''} par ${author.name}`);
     }
     const drawCell = (c: CanvasRenderingContext2D, i: number, size: number) => {
       c.clearRect(0, 0, size, size);
@@ -188,7 +192,7 @@
     const wander = (now: number) => {
       if (flies && Math.random() < 0.35) return go(now, spot(), true, 520);
       const step = rand(160, 460) * (x < innerWidth * 0.25 ? 1 : x > innerWidth * 0.75 ? -1 : Math.random() < 0.5 ? 1 : -1);
-      const nextX = impact ? Math.max(SIZE * .6, Math.min(innerWidth - SIZE * .6, x + step)) : x + step;
+      const nextX = impact || kind === 'crotte' ? Math.max(SIZE * .6, Math.min(innerWidth - SIZE * .6, x + step)) : x + step;
       go(now, { x: nextX, y: Math.min(innerHeight - 12, Math.max(SIZE * 1.2, y + (flies ? rand(-40, 40) : rand(-15, 15)))) }, false, WALK);
     };
     const flee = (now: number) => {
@@ -326,12 +330,43 @@
       tone(110, last ? 750 : 160, 820, last ? 110 : 480, 0.3, 30);
     };
 
-    // --- Warrox's meal: munches at both licks, see 'eat' in art/warrox.py ---
+    // Petite crotte leaves a bug behind every couple of steps. Keep the trail
+    // inside this pest's stage so even a shortcut removes it immediately.
+    let lastDrop = x;
+    let bug = 0;
+    const drop = () => {
+      if (Math.abs(x - lastDrop) < 92) return;
+      lastDrop = x;
+      const cx = x + (faceRight ? -1 : 1) * SIZE * 0.19;
+      if (cx < 40 || cx > innerWidth - 40) return;
+      const pile = el('div', 'pile');
+      const sprite = el<HTMLCanvasElement>('canvas', '');
+      sprite.width = sprite.height = 192;
+      drawCell(sprite.getContext('2d')!, PILE, sprite.width);
+      const label = el('code', '');
+      label.textContent = BUGS[bug++ % BUGS.length];
+      pile.append(sprite, label);
+      pile.style.left = `${cx}px`;
+      pile.style.top = `${y}px`;
+      stage.insertBefore(pile, shadow);
+      pile.animate([
+        { transform: 'scale(0)' },
+        { transform: 'scale(1.16, .86)', offset: 0.03 },
+        { transform: 'scale(1)', offset: 0.06 },
+        { opacity: 1, offset: 0.8 },
+        { opacity: 0 },
+      ], 7500).onfinish = () => pile.remove();
+      tone(0, 110, 150, 48, 0.16, 26);
+    };
+
+    // Warrox licks his jar twice. Petite crotte takes three bites.
+    const IDLE_MS = (CLIPS.idle[1] / CLIPS.idle[2]) * 1000;
     let munched = 0;
     const eat = (now: number) => {
-      const half = Math.floor(((now - clipStart) / SMOKE_MS) * 2 + 0.4);
-      if (half > munched) munch();
-      munched = half;
+      const cycle = (now - clipStart) / IDLE_MS;
+      const bites = Math.floor(drives ? cycle * 2 + 0.4 : cycle * 3 + 0.5);
+      if (bites > munched) munch();
+      munched = bites;
     };
     const unwrap = (now: number) => {
       if (hasJar || now - clipStart < OPEN_MS * SLAP) return;
@@ -342,12 +377,11 @@
     };
 
     // --- Brigitte's smoke: the clip blows from 56 % to 88 % of each cycle ---
-    const SMOKE_MS = (CLIPS.idle[1] / CLIPS.idle[2]) * 1000;
     let puffed = 0;
     let coughed = 0;
     const smoke = (now: number) => {
       if (now < clipStart) return;
-      const cycle = (now - clipStart) / SMOKE_MS;
+      const cycle = (now - clipStart) / IDLE_MS;
       const k = cycle % 1;
       if (k > 0.92 && coughed !== Math.floor(cycle) + clipStart) {
         coughed = Math.floor(cycle) + clipStart;
@@ -395,7 +429,7 @@
       } else if (idleUntil) {
         if (now > idleUntil) wander(now);
         else if (clip === 'open') unwrap(now);
-        else if (drives) eat(now);
+        else if (drives || kind === 'crotte') eat(now);
         else if (kind === 'brigitte') smoke(now);
       } else {
         const t = Math.min(1, Math.max(0, (now - legStart) / legMs));
@@ -403,6 +437,7 @@
         x = from.x + (to.x - from.x) * e;
         y = from.y + (to.y - from.y) * e;
         lift = flies && clip === 'fly' ? Math.sin(Math.PI * t) * 110 : 0;
+        if (kind === 'crotte' && !leaving) drop();
         if (t === 1 && leaving) return finish();
         if (t === 1 && drives && !hasJar) {
           setClip('open', now);
@@ -410,7 +445,7 @@
         } else if (t === 1) {
           munched = 0;
           setClip('idle', now);
-          idleUntil = now + (flies ? rand(1100, 2600) : STOP_MS + SMOKE_MS * (Math.random() < 0.6 ? 1 : 2));
+          idleUntil = now + (flies ? rand(1100, 2600) : STOP_MS + IDLE_MS * (kind === 'crotte' || Math.random() < 0.6 ? 1 : 2));
           if (!flies) clipStart = now + STOP_MS;
           puffed = 0;
           if (flies && Math.random() < 0.7) coo();
