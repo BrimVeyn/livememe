@@ -333,6 +333,7 @@ const PESTS = {
   brigitte: { name: 'Brigitte', icon: '🚬', released: 'Brigitte lâchée', yours: 'Brigitte', left: 'Elle est repartie toute seule' },
   warrox: { name: 'Warrox', icon: '🍫', released: 'Warrox lâché', yours: 'Warrox', left: 'Il est reparti tout seul' },
   gadget: { name: 'inspecteur', icon: '🕵️', released: 'Inspecteur lâché', yours: 'Inspecteur', left: 'Il est reparti tout seul' },
+  bigo: { name: 'Bigo', icon: '🌿', released: 'Bigo lâché', yours: 'Bigo', left: 'Sa meuf est venue le chercher' },
   crotte: { name: 'Petite crotte', icon: '💩', released: 'Petite crotte lâchée', yours: 'Petite crotte', left: 'Il est parti digérer ses trois bagels' },
 };
 type PestKind = keyof typeof PESTS;

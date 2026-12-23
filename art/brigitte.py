@@ -140,29 +140,6 @@ STAND = dict(yaw=YAW, x0=0, z0=0, p0=0, x1=0, z1=0, p1=0, fy=0.20,  # feet: alon
              nx=0, nz=0, fx=0, fz=0, bag=0, flail=0)
 
 
-def step(ph, reach, duty, heel, push, lift):
-    """One foot at phase ph (0 = heel lands in front): ankle x, extra height, pitch."""
-    ph %= 1
-    if ph < duty:  # planted: slides back at constant speed, exactly as fast as she moves forward
-        t = ph / duty
-        x = reach * (1 - 2 * t)
-        pitch = -heel * (1 - ease(t / 0.16)) + push * ease((t - 0.62) / 0.38) * 0.85
-        up = 0
-    else:
-        t = (ph - duty) / (1 - duty)
-        v = -2 * reach / duty * (1 - duty)  # leaves and meets the ground at ground speed
-        h = t * t * (3 - 2 * t)
-        x = -reach + 2 * reach * h + v * (t * (1 - t) ** 2 - t * t * (1 - t)) * 0.6
-        pitch = push * (0.85 + 0.6 * t) * (1 - ease(t / 0.6)) - heel * ease((t - 0.45) / 0.55)
-        up = lift * sin(pi * t) ** 1.2
-    # The shoe rolls on its heel tip, then on its ball.
-    r = radians(pitch)
-    px, pz = (0.20, -0.20) if pitch > 0 else (-0.08, -0.20)
-    ax = px - (px * cos(r) + pz * sin(r))
-    az = pz - (-px * sin(r) + pz * cos(r))
-    return x + ax, az + up + 0.125 * x, pitch  # 0.125 cancels the camera's tilt: the ground stays level on screen
-
-
 def pose(clip, k):
     p = dict(STAND)
     w = lambda n, at: cos(2 * pi * n * (k - at))
